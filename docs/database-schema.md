@@ -366,6 +366,19 @@ Single-use magic link tokens emailed for account verification / login. 30-minute
 
 **Indexes:** `ix_editor_magic_link_editor_id` on `editor_id`.
 
+### `mail_send_log`
+
+One row per anonymous-triggered outbound email (`login` magic link, `contact` form), written by `includes/mail_quota.php` immediately before a send that will really happen. Counted to enforce global caps (login 30/hour + 200/day; contact 10/hour + 50/day + 5/IP/day; overridable via `mail_cap_<kind>_{hour,day,ip_day}`) so a flood can't exhaust the Gmail relay's sending quota. Purged after 7 days by `levels editor-retention`. Added by migration 0080 (hardening review 2026-11-27).
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | INTEGER | PK |
+| `kind` | VARCHAR(16) | `login` or `contact`, not null |
+| `ip` | VARCHAR(45) | Requester IP (null if unknown) |
+| `created_at` | DATETIME | Default now (UTC) |
+
+**Indexes:** `ix_mail_send_log_kind_created_at` on `(kind, created_at)`.
+
 ### `change_request`
 
 Editor-submitted proposal queue. Polymorphic `target_type`; payload is JSON shaped by target. Maintainer approval **endorses** the change for data review (SA-lite, dataset-separation D1): `review_approve` freezes the maintainer-edited diff in `applied_json` and writes nothing else — the change reaches production only via a reviewed `kayak_data` merge + deploy, after which the maintainer marks the request resolved.

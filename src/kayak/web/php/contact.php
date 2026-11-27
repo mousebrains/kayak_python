@@ -12,6 +12,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/mail.php';
+require_once __DIR__ . '/includes/mail_quota.php';
 require_once __DIR__ . '/includes/turnstile.php';
 require_once __DIR__ . '/includes/sanity.php';
 require_once __DIR__ . '/includes/source_url.php';
@@ -55,6 +56,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             (string)($_SERVER['REMOTE_ADDR'] ?? '')
         )) {
             $errors[] = 'Captcha verification failed. Please try again.';
+        }
+
+        // Global + per-IP outbound-mail caps (includes/mail_quota.php):
+        // checked last, after validation and captcha, so rejected
+        // submissions never consume the budget.
+        if ($errors === []
+            && !mail_quota_take(get_db(), 'contact', is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '')) {
+            $errors[] = 'The contact form is busy right now. Please try again later.';
         }
 
         if ($errors === []) {

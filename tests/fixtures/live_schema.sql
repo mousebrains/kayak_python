@@ -3,7 +3,7 @@
 -- Regenerate after structural migrations land. Do not edit by hand.
 --
 -- Source: /tmp/kayak_snap_97509.db
--- Generated: 2026-06-22T21:41:32Z
+-- Generated: 2026-11-27T22:22:37Z
 
 CREATE TABLE calc_expression (
 	id INTEGER NOT NULL,
@@ -213,6 +213,13 @@ CREATE TABLE "latest_observation" (
     PRIMARY KEY (source_id, data_type),
     FOREIGN KEY(source_id) REFERENCES source (id) ON DELETE CASCADE
 );
+CREATE TABLE mail_send_log (
+	id INTEGER NOT NULL,
+	kind VARCHAR(16) NOT NULL,
+	ip VARCHAR(45),
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	PRIMARY KEY (id)
+);
 CREATE TABLE observation (
 	source_id INTEGER NOT NULL,
 	observed_at DATETIME NOT NULL,
@@ -342,6 +349,7 @@ CREATE INDEX ix_gauge_usgs_id ON gauge (usgs_id);
 CREATE INDEX ix_huc_name_level ON huc_name (level);
 CREATE INDEX ix_latest_gauge_observation_source_id
     ON latest_gauge_observation (source_id);
+CREATE INDEX ix_mail_send_log_kind_created_at ON mail_send_log (kind, created_at);
 CREATE INDEX ix_observation_source_type_time ON observation (source_id, data_type, observed_at);
 CREATE INDEX ix_reach_class_reach_id
     ON reach_class (reach_id);

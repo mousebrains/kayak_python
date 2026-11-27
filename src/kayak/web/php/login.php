@@ -11,6 +11,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/includes/db.php';
 require_once __DIR__ . '/includes/auth.php';
 require_once __DIR__ . '/includes/mail.php';
+require_once __DIR__ . '/includes/mail_quota.php';
 require_once __DIR__ . '/includes/turnstile.php';
 require_once __DIR__ . '/includes/header.php';
 require_once __DIR__ . '/includes/footer.php';
@@ -44,7 +45,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         try {
             $issued = issue_magic_link($email, $next);
-            if (!$issued['banned']) {
+            // Global outbound-mail cap, checked only for a send that will
+            // really happen (after the per-email/per-IP throttle and ban
+            // checks inside issue_magic_link). Over the cap the link is
+            // silently not sent: same response, so no enumeration signal.
+            if (!$issued['banned']
+                && mail_quota_take(get_db(), 'login', is_string($_SERVER['REMOTE_ADDR'] ?? null) ? $_SERVER['REMOTE_ADDR'] : '')) {
                 $tok  = $issued['token'];
                 $base = mail_site_url();
                 $link = $base . '/auth.php?t=' . urlencode($tok)

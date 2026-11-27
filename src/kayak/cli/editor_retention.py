@@ -1,4 +1,4 @@
-"""Retention purge for editor_session and editor_magic_link rows.
+"""Retention purge for editor_session, editor_magic_link and mail_send_log rows.
 
 Usage:
     levels editor-retention                # commit (default)
@@ -10,6 +10,10 @@ Per `docs/security/decisions.md` D-T4.3:
   Conventional incident-discovery window for credential issuance logs.
 - 4.3c: editor_session rows where expires_at < now - 90 days → DELETE.
   No FK references editor_session.id, so hard-delete is safe.
+- mail_send_log rows older than MAIL_SEND_LOG_KEEP_DAYS (7) → DELETE.
+  Only the global outbound-mail caps (PHP includes/mail_quota.php, hourly
+  and daily windows) read them, so a week is ample; keeping them short
+  also keeps the stored requester IPs short-lived. Independent of --days.
 - 4.3a (edit_history.changed_by) is OUT OF SCOPE for this command — that
   field's PII linkage is severed at editor-row deletion time, not via
   retention decay. See `levels delete-editor`.
@@ -26,7 +30,9 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import delete, func, select
 
 from kayak.db.engine import get_session
-from kayak.db.models import EditorMagicLink, EditorSession
+from kayak.db.models import EditorMagicLink, EditorSession, MailSendLog
+
+MAIL_SEND_LOG_KEEP_DAYS = 7
 
 logger = logging.getLogger(__name__)
 
@@ -54,7 +60,9 @@ def editor_retention(args: argparse.Namespace) -> None:
     if args.days < 1:
         raise ValueError("--days must be >= 1")
 
-    cutoff = datetime.now(UTC).replace(tzinfo=None) - timedelta(days=args.days)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    cutoff = now - timedelta(days=args.days)
+    mail_cutoff = now - timedelta(days=MAIL_SEND_LOG_KEEP_DAYS)
     logger.info(
         "editor-retention cutoff: expires_at < %s (%d days ago)",
         cutoff.isoformat(),
@@ -72,12 +80,24 @@ def editor_retention(args: argparse.Namespace) -> None:
             select(func.count()).select_from(EditorSession).where(EditorSession.expires_at < cutoff)
         ).scalar_one()
 
-        logger.info("would delete: %d magic-link rows, %d session rows", n_links, n_sessions)
+        n_mail = session.execute(
+            select(func.count())
+            .select_from(MailSendLog)
+            .where(MailSendLog.created_at < mail_cutoff)
+        ).scalar_one()
+
+        logger.info(
+            "would delete: %d magic-link rows, %d session rows, %d mail-log rows",
+            n_links,
+            n_sessions,
+            n_mail,
+        )
 
         if args.dry_run:
             print(
                 f"[DRY RUN] cutoff={cutoff.isoformat()}: "
-                f"{n_links} magic-link rows, {n_sessions} session rows would be deleted"
+                f"{n_links} magic-link rows, {n_sessions} session rows, "
+                f"{n_mail} mail-log rows would be deleted"
             )
             return
 
@@ -85,11 +105,19 @@ def editor_retention(args: argparse.Namespace) -> None:
             session.execute(delete(EditorMagicLink).where(EditorMagicLink.expires_at < cutoff))
         if n_sessions:
             session.execute(delete(EditorSession).where(EditorSession.expires_at < cutoff))
+        if n_mail:
+            session.execute(delete(MailSendLog).where(MailSendLog.created_at < mail_cutoff))
         session.commit()
-        logger.info("deleted %d magic-link rows, %d session rows", n_links, n_sessions)
+        logger.info(
+            "deleted %d magic-link rows, %d session rows, %d mail-log rows",
+            n_links,
+            n_sessions,
+            n_mail,
+        )
         print(
             f"editor-retention: deleted {n_links} magic-link rows, "
-            f"{n_sessions} session rows (cutoff {cutoff.isoformat()})"
+            f"{n_sessions} session rows (cutoff {cutoff.isoformat()}), "
+            f"{n_mail} mail-log rows (cutoff {mail_cutoff.isoformat()})"
         )
     finally:
         session.close()

@@ -11,8 +11,8 @@ from unittest.mock import patch
 import pytest
 from sqlalchemy import select
 
-from kayak.cli.editor_retention import editor_retention
-from kayak.db.models import EditorMagicLink, EditorSession
+from kayak.cli.editor_retention import MAIL_SEND_LOG_KEEP_DAYS, editor_retention
+from kayak.db.models import EditorMagicLink, EditorSession, MailSendLog
 
 
 def _run(session, days: int = 90, dry_run: bool = False) -> None:
@@ -107,3 +107,34 @@ def test_custom_days_window(session, editor):
 def test_rejects_invalid_days(session, editor):
     with pytest.raises(ValueError):
         _run(session, days=0)
+
+
+def test_purges_old_mail_send_log_rows_independent_of_days(session, editor):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    old = MailSendLog(
+        kind="login", ip="127.0.0.1", created_at=now - timedelta(days=MAIL_SEND_LOG_KEEP_DAYS + 1)
+    )
+    new = MailSendLog(kind="contact", ip="127.0.0.1", created_at=now - timedelta(hours=1))
+    session.add_all([old, new])
+    session.flush()
+    old_id, new_id = old.id, new.id
+
+    # --days governs magic-link/session retention only; mail-log keeps 7 days.
+    _run(session, days=365)
+
+    remaining = {row[0] for row in session.execute(select(MailSendLog.id)).all()}
+    assert old_id not in remaining
+    assert new_id in remaining
+
+
+def test_dry_run_keeps_mail_send_log(session, editor):
+    now = datetime.now(UTC).replace(tzinfo=None)
+    old = MailSendLog(kind="login", ip=None, created_at=now - timedelta(days=30))
+    session.add(old)
+    session.flush()
+    old_id = old.id
+
+    _run(session, dry_run=True)
+
+    remaining = {row[0] for row in session.execute(select(MailSendLog.id)).all()}
+    assert old_id in remaining

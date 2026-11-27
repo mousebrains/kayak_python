@@ -173,7 +173,10 @@ final class MailTest extends TestCase
         $body = render_magic_link_email('https://x/login?t=abc', '1.2.3.4', 'Mozilla/5.0');
         $this->assertStringContainsString('https://x/login?t=abc', $body);
         $this->assertStringContainsString('IP address: 1.2.3.4', $body);
-        $this->assertStringContainsString('Mozilla/5.0', $body);
+        // The raw UA is NOT echoed (requester-controlled text in mail to an
+        // address the requester chose); a fixed-vocabulary label is.
+        $this->assertStringNotContainsString('Mozilla/5.0', $body);
+        $this->assertStringContainsString('Browser:    Unknown browser', $body);
         $this->assertStringContainsString("River Levels\nhttps://example.com", $body);
     }
 
@@ -190,9 +193,9 @@ final class MailTest extends TestCase
 
     public function test_render_magic_link_email_unknown_browser(): void
     {
-        // Null and empty user-agent both render the "(unknown browser)" fallback.
-        $this->assertStringContainsString('(unknown browser)', render_magic_link_email('L', 'IP', null));
-        $this->assertStringContainsString('(unknown browser)', render_magic_link_email('L', 'IP', ''));
+        // Null and empty user-agent both render the "Unknown browser" fallback.
+        $this->assertStringContainsString('Browser:    Unknown browser', render_magic_link_email('L', 'IP', null));
+        $this->assertStringContainsString('Browser:    Unknown browser', render_magic_link_email('L', 'IP', ''));
     }
 
     public function test_render_maintainer_notification_with_and_without_optionals(): void
