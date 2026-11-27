@@ -42,6 +42,33 @@ final class MagicLinkTest extends FunctionalTestCase
         $this->assertSame('/', safe_next_url('https://evil.example')); // not a leading single slash
     }
 
+    /**
+     * Hardening review 2026-11-27: browsers strip TAB/LF/CR anywhere in a
+     * URL and read `\` as `/`, so these all resolve to //evil.example.
+     */
+    public function testSafeNextUrlBlocksWhatwgNormalizationBypasses(): void
+    {
+        foreach ([
+            "/\t/evil.example", "/\n/evil.example", "/\r/evil.example",
+            "/\\/evil.example", "/x\\..\\..\\/evil", "/ /evil", "/\x00/evil",
+            "/\x7f/evil", ' /evil', "\t//evil.example", 'http:evil.example',
+            '/' . str_repeat('a', 2048),
+        ] as $bad) {
+            $this->assertSame('/', safe_next_url($bad), json_encode($bad) ?: 'case');
+        }
+    }
+
+    public function testSafeNextUrlKeepsLegitimatePaths(): void
+    {
+        foreach ([
+            '/', '/description.php?id=1', '/description.php?id=1#A3',
+            '/reach.php?h=0a&start=2026-01-01&end=2026-02-01', '/account.php',
+            '/caf%C3%A9', '/café',
+        ] as $ok) {
+            $this->assertSame($ok, safe_next_url($ok), $ok);
+        }
+    }
+
     public function testIssueCreatesPendingEditorAndStoresOnlyHash(): void
     {
         $res = issue_magic_link('newuser@example.com');

@@ -220,17 +220,20 @@ function consume_magic_link(string $tok): ?array
 /**
  * Validate a post-login redirect target. Only allow same-origin paths.
  *
- * Rejects:
- *   - protocol-relative `//host` (browsers send the user off-site)
- *   - `/\host` — per the WHATWG URL spec, browsers normalize `\` to `/`
- *     in special-scheme URLs, so a leading `/\` becomes `//`.
+ * Must start with exactly one `/`, and may contain NO control character,
+ * space, DEL or backslash anywhere. "Anywhere" matters: per the WHATWG URL
+ * spec browsers strip TAB/LF/CR from the whole URL and read `\` as `/` in
+ * http(s) URLs, so `/<TAB>/evil.example` and `/\evil.example` both become
+ * `//evil.example`, i.e. off-site. (Hardening review 2026-11-27: the old
+ * check inspected only the second character, so login.php?next=/%09/evil…
+ * sent a signed-in editor straight off-site.)
  */
 function safe_next_url(?string $next): string
 {
-    if ($next === null || $next === '') {
+    if ($next === null || $next === '' || strlen($next) > 2048) {
         return '/';
     }
-    if (preg_match('#^/[^/\\\\]#', $next) !== 1) {
+    if (preg_match('#^/(?![/\\\\])[^\x00-\x20\x7f\\\\]*$#', $next) !== 1) {
         return '/';
     }
     return $next;

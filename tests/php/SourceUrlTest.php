@@ -145,4 +145,26 @@ final class SourceUrlTest extends TestCase
         $_SERVER['HTTP_REFERER'] = 'https://evil.example/snoop';
         $this->assertSame('', source_url_from_referrer('/contact.php'));
     }
+
+    /**
+     * Hardening review 2026-11-27: these were accepted as "relative paths"
+     * but a browser resolves each one off-site.
+     */
+    public function test_whatwg_normalization_bypasses_rejected(): void
+    {
+        foreach ([
+            '/\\evil.example', '\\\\evil.example', '\\/evil.example',
+            'http:evil.example', 'https:evil.example/x', 'HTTP:evil.example',
+            "/\t/evil.example", '/ /evil', "/x\x7f", 'https:\\\\evil.example',
+        ] as $bad) {
+            $this->assertSame('', sanitize_source_url($bad), json_encode($bad) ?: 'case');
+        }
+    }
+
+    public function test_relative_requires_single_leading_slash(): void
+    {
+        $this->assertSame('', sanitize_source_url('description.php?id=1'));
+        $this->assertSame('', sanitize_source_url('//evil.example/x'));
+        $this->assertSame('/description.php?id=1#A3', sanitize_source_url('/description.php?id=1#A3'));
+    }
 }

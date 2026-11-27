@@ -17,21 +17,28 @@ declare(strict_types=1);
  * Sanitize a candidate source URL. Returns '' when unusable.
  *
  *   - strips values > 2048 chars
- *   - rejects any CR/LF/TAB/NUL: CR/LF/NUL would splice the email header (the
- *     value is emailed unescaped in a plain-text body); an embedded TAB (like
- *     CR/LF) would otherwise let a javascript:/data: URI slip the scheme check
- *     below — browsers strip TAB/LF/CR per the WHATWG URL spec
+ *   - rejects any control char, space, DEL or backslash anywhere: CR/LF/NUL
+ *     would splice the email header (the value is emailed unescaped in a
+ *     plain-text body); browsers strip TAB/LF/CR and read `\` as `/` per the
+ *     WHATWG URL spec, so those would let a javascript:/data: URI slip the
+ *     scheme check, or turn `/\evil.example` into `//evil.example`
  *   - rejects any non-http(s) scheme (javascript:, data:, …) so a tampered
  *     hidden field can't store a clickable XSS URI for the maintainer review UI
- *   - accepts relative paths ("/description.php?id=42")
- *   - for absolute URLs, host must match the current request's host
- *     (same-origin), so we never record where an external referrer came from
+ *   - accepts relative paths only as "/path…" (exactly one leading slash,
+ *     e.g. "/description.php?id=42")
+ *   - an absolute URL must be scheme://host… and its host must match the
+ *     current request's host (same-origin). A scheme without `//`, like
+ *     "http:evil.example", has no host for parse_url, but a browser on an
+ *     https page resolves it to http://evil.example, so it is rejected.
+ *
+ * Hardening review 2026-11-27: `/\host`, `\\host`, `\/host` and `http:host`
+ * were all accepted and rendered as maintainer-facing hrefs.
  */
 function sanitize_source_url(string $raw): string {
     $raw = trim($raw);
     if ($raw === '') return '';
     if (strlen($raw) > 2048) return '';
-    if (preg_match('/[\r\n\t\0]/', $raw) === 1) return '';
+    if (preg_match('/[\x00-\x20\x7f\\\\]/', $raw) === 1) return '';
     $parts = @parse_url($raw);
     if ($parts === false) return '';
     // Reject non-http(s) schemes (javascript:, data:, vbscript:, …). parse_url
@@ -40,7 +47,12 @@ function sanitize_source_url(string $raw): string {
     $scheme = strtolower($parts['scheme'] ?? '');
     if ($scheme !== '' && $scheme !== 'http' && $scheme !== 'https') return '';
     $host = $parts['host'] ?? '';
-    if ($host === '') return $raw;  // relative path (no scheme) — always OK
+    if ($host === '') {
+        // Relative: no scheme, and exactly one leading slash.
+        if ($scheme !== '') return '';
+        return preg_match('#^/(?!/)#', $raw) === 1 ? $raw : '';
+    }
+    if (preg_match('#^https?://#i', $raw) !== 1) return '';
     // HTTP_HOST carries "host:port" when the port is non-default; parse_url
     // returns them separately. Strip the :port before comparing.
     $self_host = (string)($_SERVER['HTTP_HOST'] ?? '');
