@@ -25,6 +25,12 @@ Nice=15
 # Needs network for SMTP to Gmail; ReadWritePaths empty since recap
 # only reads journald + writes to mail/syslog (no on-disk state).
 NoNewPrivileges=yes
+# Sends mail via `mail` -> msmtp. /etc/msmtprc is 0640 root:msmtp and, since
+# 2026-11-27, nobody is IN group msmtp (msmtp is setgid msmtp instead, so
+# www-data / interactive pat can't read the Gmail credentials). But
+# NoNewPrivileges makes the kernel ignore setgid on exec, so this unit gets
+# the group explicitly — scoped to this one job, not to pat's whole login.
+SupplementaryGroups=msmtp
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
