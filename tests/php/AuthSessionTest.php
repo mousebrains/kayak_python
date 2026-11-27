@@ -95,6 +95,45 @@ final class AuthSessionTest extends FunctionalTestCase
         unset($_SERVER['HTTPS']);
     }
 
+    public function testCookieNamesGetHostPrefixOnHttpsOnly(): void
+    {
+        // Hardening review 2026-11-27: __Host- exactly when Secure is set.
+        unset($_SERVER['HTTPS']);
+        $this->assertSame('ed_sess', _auth_cookie_name(EDITOR_SESSION_COOKIE));
+        $this->assertSame('ed_csrf', _auth_cookie_name(EDITOR_CSRF_COOKIE));
+        $_SERVER['HTTPS'] = 'on';
+        try {
+            $this->assertSame('__Host-ed_sess', _auth_cookie_name(EDITOR_SESSION_COOKIE));
+            $this->assertSame('__Host-ed_csrf', _auth_cookie_name(EDITOR_CSRF_COOKIE));
+            // The prefix's browser-side rules require these flags.
+            $p = _cookie_params(0);
+            $this->assertTrue($p['secure']);
+            $this->assertSame('/', $p['path']);
+            $this->assertArrayNotHasKey('domain', $p);
+        } finally {
+            unset($_SERVER['HTTPS']);
+        }
+    }
+
+    public function testHttpsIgnoresBareCsrfCookiePlantedBySibling(): void
+    {
+        // A compromised *.wkcc.org sibling can set a Domain=.wkcc.org cookie
+        // named ed_csrf, but cannot set __Host-ed_csrf. On HTTPS only the
+        // prefixed name counts, so a planted bare value is never reused.
+        $_SERVER['HTTPS'] = 'on';
+        try {
+            $planted = str_repeat('a', 64);
+            $_COOKIE['ed_csrf'] = $planted;
+            unset($_COOKIE['__Host-ed_csrf']);
+            $tok = csrf_token();
+            $this->assertNotSame($planted, $tok);
+            $this->assertSame($tok, $_COOKIE['__Host-ed_csrf']);
+            $this->assertSame($tok, csrf_token());  // the prefixed one is reused
+        } finally {
+            unset($_SERVER['HTTPS'], $_COOKIE['ed_csrf'], $_COOKIE['__Host-ed_csrf']);
+        }
+    }
+
     public function testCsrfTokenGeneratesAndReuses(): void
     {
         unset($_COOKIE[EDITOR_CSRF_COOKIE]);
