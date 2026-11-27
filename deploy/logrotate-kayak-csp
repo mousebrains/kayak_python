@@ -11,6 +11,10 @@
 /home/pat/logs/csp.log {
     su root root
     weekly
+    # Also rotate early once past 10M (checked by the daily logrotate run).
+    # Pairs with csp-report.php's 50 MB hard cap: a flood can at worst
+    # silence CSP logging until the next daily run, never fill the disk.
+    maxsize 10M
     rotate 12
     missingok
     notifempty
