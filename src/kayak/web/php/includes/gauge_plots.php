@@ -93,14 +93,26 @@ function _gp_bands_for_axis(?array $class_range, string $axis_type, ?array $rati
     return ['low' => $lo, 'high' => $hi];
 }
 
+/** Widest custom date range the gauge/description plots will render. */
+const GP_MAX_WINDOW_DAYS = 366;
+
 /**
  * Resolve the visible time window for a gauge.
  *
- * If $start_date and $end_date are both set, use them. Otherwise default
- * to the 10-day window ending at the gauge's latest observation (or now
- * if the gauge has no data).
+ * If $start_date and $end_date are both set, use them — clamped to at most
+ * GP_MAX_WINDOW_DAYS ending at $end_date (same bound as plot.php /
+ * source_plot.php). Otherwise default to the 10-day window ending at the
+ * gauge's latest observation (or now if the gauge has no data).
  *
- * @return array{0:int,1:string,2:?string,3:bool}  [$latest_ts, $since, $until, $is_default_view]
+ * The clamp is a DoS bound (hardening review 2026-11-27): an unbounded
+ * `start=2000-01-01` loaded a gauge's whole history three times (flow,
+ * gauge, temperature) plus the despike/cross-source pass — 0.4-2.2 s of
+ * CPU per anonymous request on a 2-vCPU host with 5 FPM workers.
+ *
+ * Element 4 is the start date the date form should display: the clamped
+ * value (Y-m-d) when the clamp moved it, else $start_date unchanged.
+ *
+ * @return array{0:int,1:string,2:?string,3:bool,4:?string}  [$latest_ts, $since, $until, $is_default_view, $form_start]
  */
 function gp_resolve_window(PDO $db, int $gauge_id, ?string $start_date, ?string $end_date): array
 {
@@ -113,16 +125,26 @@ function gp_resolve_window(PDO $db, int $gauge_id, ?string $start_date, ?string 
     $row = $stmt->fetch();
     $latest_ts = $row !== false && $row['latest'] !== null ? strtotime($row['latest']) : time();
 
+    $form_start = $start_date;
     if ($start_date !== null && $start_date !== '' && $end_date !== null && $end_date !== '') {
-        $since = date('Y-m-d 00:00:00', date_ts($start_date));
-        $until = date('Y-m-d 23:59:59', date_ts($end_date));
+        $end_ts    = date_ts($end_date);
+        $start_day = date('Y-m-d', date_ts($start_date));
+        // Earliest allowed start day: GP_MAX_WINDOW_DAYS calendar days
+        // including the end day. Y-m-d strings compare correctly.
+        $min_day = date('Y-m-d', $end_ts - (GP_MAX_WINDOW_DAYS - 1) * 86400);
+        if ($start_day < $min_day) {
+            $start_day  = $min_day;
+            $form_start = $min_day;
+        }
+        $since = $start_day . ' 00:00:00';
+        $until = date('Y-m-d 23:59:59', $end_ts);
         $is_default_view = false;
     } else {
         $since = date('Y-m-d H:i:s', $latest_ts - 10 * 86400);
         $until = null;
         $is_default_view = true;
     }
-    return [$latest_ts, $since, $until, $is_default_view];
+    return [$latest_ts, $since, $until, $is_default_view, $form_start];
 }
 
 /**

@@ -60,6 +60,14 @@ function _gp_has_obs(PDO $db, int $gauge_id, string $type, string $since, ?strin
 }
 
 /**
+ * Backstop row cap per series query (same as plot.php). Callers bound the
+ * window (gp_resolve_window: GP_MAX_WINDOW_DAYS); the busiest series held
+ * ~30k rows/year on 2026-11-27, so this only bites if the window bound is
+ * bypassed or sampling gets much denser.
+ */
+const GP_MAX_SERIES_ROWS = 100000;
+
+/**
  * Fetch [times[], values[]] for one data_type in the visible window.
  *
  * When the gauge has 2+ sources contributing to this data_type (USGS+NWS
@@ -79,7 +87,8 @@ function _gp_fetch_series(PDO $db, int $gauge_id, string $type, string $since, ?
             'SELECT o.observed_at, o.value, o.source_id FROM observation o
              JOIN gauge_source gs ON o.source_id = gs.source_id
              WHERE gs.gauge_id = ? AND o.data_type = ? AND o.observed_at >= ? AND o.observed_at <= ?
-             ORDER BY o.observed_at'
+             ORDER BY o.observed_at
+             LIMIT ' . GP_MAX_SERIES_ROWS
         );
         $stmt->execute([$gauge_id, $type, $since, $until]);
     } else {
@@ -87,7 +96,8 @@ function _gp_fetch_series(PDO $db, int $gauge_id, string $type, string $since, ?
             'SELECT o.observed_at, o.value, o.source_id FROM observation o
              JOIN gauge_source gs ON o.source_id = gs.source_id
              WHERE gs.gauge_id = ? AND o.data_type = ? AND o.observed_at >= ?
-             ORDER BY o.observed_at'
+             ORDER BY o.observed_at
+             LIMIT ' . GP_MAX_SERIES_ROWS
         );
         $stmt->execute([$gauge_id, $type, $since]);
     }
