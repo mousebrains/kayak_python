@@ -42,12 +42,29 @@
 #
 set -euo pipefail
 
+# Run-as-root hygiene (hardening review 2026-11-27). sudo keeps the
+# CALLER's working directory, and `python3 -c` puts the cwd at the front
+# of sys.path — so a pat-written ./json.py was imported (as root) by the
+# `import json` below: a password-less pat->root escalation, demonstrated
+# unprivileged. Defences, each sufficient on its own for that bug:
+#   - python runs with -I (isolated: no cwd/script dir on sys.path, no
+#     PYTHON* env vars, no user site-packages);
+#   - the script cd's to / before running anything;
+#   - PATH is pinned and python3 is called by absolute path.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
 DEST="/etc/kayak/runtime-config.json"
 SECRETS="/etc/kayak/secrets.env"
 if [ "$(id -u)" -ne 0 ]; then
     DEST="${KAYAK_INSTALL_DEST:-$DEST}"
     SECRETS="${KAYAK_INSTALL_SECRETS:-$SECRETS}"
+    # Test hooks may be relative; anchor them before leaving the cwd.
+    case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
+    case "$SECRETS" in /*) ;; *) SECRETS="$PWD/$SECRETS" ;; esac
 fi
+
+cd /
 
 tmp="$(mktemp "$(dirname "$DEST")/.runtime-config.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
@@ -59,7 +76,7 @@ cat > "$tmp"                                          # the piped JSON (pat's st
 # stdin already consumed by `cat` above. Single quotes are deliberate —
 # nothing in the python text is meant to shell-expand.
 # shellcheck disable=SC2016
-python3 -c '
+/usr/bin/python3 -I -c '
 import json, sys
 from pathlib import Path
 
