@@ -2,6 +2,10 @@
 # Hardened defaults + nginx jails
 
 [DEFAULT]
+# Never ban the operator's home IP (as of 2026-11-27) — an own-site probe
+# must not lock out SSH/HTTPS for a week. Jails that set their own
+# ignoreip must repeat this list.
+ignoreip = 127.0.0.1/8 ::1 150.252.110.98
 bantime = 1h
 bantime.increment = true
 bantime.maxtime = 1w
@@ -36,6 +40,20 @@ filter = nginx-malicious
 maxretry = 1
 findtime = 1d
 bantime = 1w
+# Cloudflare space is shared egress (WARP / iCloud Private Relay): handled
+# by nginx-malicious-shared-egress with a 1h ban instead.
+ignoreip = 127.0.0.1/8 ::1 150.252.110.98 104.16.0.0/12 172.64.0.0/13
+logpath = /var/log/nginx/access.log
+          /var/log/nginx/levels-*.access.log
+
+[nginx-malicious-shared-egress]
+enabled = true
+filter = nginx-malicious-shared-egress
+maxretry = 1
+findtime = 1h
+bantime = 1h
+# No escalation: the next offender on a shared IP is usually someone else.
+bantime.increment = false
 logpath = /var/log/nginx/access.log
           /var/log/nginx/levels-*.access.log
 

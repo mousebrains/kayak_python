@@ -61,6 +61,7 @@ deploy/fail2ban/filter.d/nginx-default-block.conf	/etc/fail2ban/filter.d/nginx-d
 deploy/fail2ban/filter.d/nginx-edit-auth.conf	/etc/fail2ban/filter.d/nginx-edit-auth.conf
 deploy/fail2ban/filter.d/nginx-editor-auth.conf	/etc/fail2ban/filter.d/nginx-editor-auth.conf
 deploy/fail2ban/filter.d/nginx-malicious.conf	/etc/fail2ban/filter.d/nginx-malicious.conf
+deploy/fail2ban/filter.d/nginx-malicious-shared-egress.conf	/etc/fail2ban/filter.d/nginx-malicious-shared-egress.conf
 # logrotate + misc
 deploy/logrotate-kayak-csp	/etc/logrotate.d/kayak-csp
 deploy/nftables.conf	/etc/nftables.conf
