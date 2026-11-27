@@ -125,9 +125,19 @@
   }
 
   function esc(s) {
-    const d = document.createElement('div');
-    d.textContent = s == null ? '' : s;
-    return d.innerHTML;
+    // HTML-escape for text AND quoted-attribute contexts. The previous
+    // textContent->innerHTML trick does not escape quotes, so a value in a
+    // "..." attribute could break out and inject attributes (hardening
+    // review 2026-11-27).
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      }[c];
+    });
   }
 
   // reaches-state.json was once {id: "status"}; it's now {id: {s, t, v, u, d, ts}}.

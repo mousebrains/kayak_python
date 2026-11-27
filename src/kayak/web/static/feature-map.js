@@ -24,9 +24,19 @@
 (function () {
   'use strict';
   function esc(s) {
-    const d = document.createElement('div');
-    d.textContent = s == null ? '' : s;
-    return d.innerHTML;
+    // HTML-escape for text AND quoted-attribute contexts. The previous
+    // textContent->innerHTML trick does not escape quotes, so a value in a
+    // "..." attribute could break out and inject attributes (hardening
+    // review 2026-11-27).
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return {
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      }[c];
+    });
   }
   function fmtAge(ms) {
     if (ms < 0) return '';

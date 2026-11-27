@@ -206,9 +206,18 @@ function consume_magic_link(string $tok): ?array
             return null;
         }
 
-        $db->prepare(
-            "UPDATE editor_magic_link SET used_at = datetime('now') WHERE id = ?"
-        )->execute([$row['id']]);
+        // `AND used_at IS NULL` + rowCount: single use must not rest only on
+        // SQLite's snapshot isolation (a concurrent consume of the same token
+        // would otherwise both "succeed"). Hardening review 2026-11-27.
+        $upd = $db->prepare(
+            "UPDATE editor_magic_link SET used_at = datetime('now')
+             WHERE id = ? AND used_at IS NULL"
+        );
+        $upd->execute([$row['id']]);
+        if ($upd->rowCount() !== 1) {
+            $db->rollBack();
+            return null;
+        }
         $db->commit();
         return ['editor_id' => (int)$row['editor_id'], 'next_url' => $row['next_url']];
     } catch (Throwable $e) {

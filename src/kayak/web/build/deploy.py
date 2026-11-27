@@ -341,6 +341,13 @@ def _deploy_regression_artifacts(static_dir: Path, *, provenance_slug_count: int
         (dst / f"{path.stem}.html").write_text(page, encoding="utf-8")
 
 
+# Top-level PHP files that are CLI tools, not web endpoints. show-config.php
+# refuses non-CLI SAPIs, but a guard that can be got wrong is still a guard:
+# keep it out of the served docroot entirely (hardening review 2026-11-27).
+# Run it from the source tree: php src/kayak/web/php/show-config.php
+CLI_ONLY_PHP = frozenset({"show-config.php"})
+
+
 def _deploy_php_files(output_dir: Path) -> None:
     """Install the PHP layer: top-level pages, ``includes/``, ``_internal/``,
     and ``style.css``.
@@ -355,6 +362,11 @@ def _deploy_php_files(output_dir: Path) -> None:
     php_dir = resource_dir("web", "php")
     for path in php_dir.iterdir():
         if path.is_file() and path.suffix == ".php":
+            if path.name in CLI_ONLY_PHP:
+                # Never serve CLI-only tools; also drop a copy left in the
+                # docroot by builds that predate this exclusion.
+                (output_dir / path.name).unlink(missing_ok=True)
+                continue
             shutil.copy2(path, output_dir / path.name)
 
     includes_dir = output_dir / "includes"
