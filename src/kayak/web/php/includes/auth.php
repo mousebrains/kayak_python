@@ -68,10 +68,10 @@ const EDITOR_CSRF_COOKIE    = 'ed_csrf';
 /**
  * Wire name for an auth cookie. On HTTPS (exactly when _cookie_params sets
  * Secure) the name carries the `__Host-` prefix, which browsers only accept
- * with Secure + Path=/ + no Domain — so a sibling `*.wkcc.org` site (same
- * *site* as levels.wkcc.org, so SameSite=Strict doesn't help) can no longer
- * plant or overwrite the session / CSRF cookie with a Domain=.wkcc.org
- * cookie. That closed login-fixation and double-submit-CSRF bypass via a
+ * with Secure + Path=/ + no Domain — so a sibling `*.example.org` site (same
+ * *site* as levels.example.org, so SameSite=Strict doesn't help) can no
+ * longer plant or overwrite the session / CSRF cookie with a
+ * Domain=.example.org cookie. That closed login-fixation and double-submit-CSRF bypass via a
  * compromised sibling (hardening review 2026-11-27). Plain-HTTP dev/test
  * hosts keep the bare name, since browsers (and curl) reject `__Host-`
  * cookies without Secure.
