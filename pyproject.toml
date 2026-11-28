@@ -27,10 +27,9 @@
 # brings in a dependency that isn't.
 #
 # Dependabot's uv ecosystem does read this table (#242 bumped hatchling here),
-# so a bump PR needs the lock regenerated on its branch, with:
-#     python3 -c "import tomllib; print(chr(10).join(
-#         tomllib.load(open('pyproject.toml','rb'))['build-system']['requires']))" \
-#         | uv pip compile --generate-hashes - > requirements-build.lock
+# so a bump PR needs the lock regenerated on its branch. The Dependabot lock
+# export workflow (.github/workflows/dependabot-locks.yml) does that; by hand,
+# run scripts/regen-locks.sh.
 requires = [
     "hatchling==1.33.0",
     # hatchling's dependencies (the rest of requirements-build.lock):
