@@ -20,11 +20,12 @@
 #   drift check (scripts/regen-locks.sh --check) fails on a python-group PR
 #   that moves a runtime or build dependency. The Dependabot lock export
 #   workflow (.github/workflows/dependabot-locks.yml) fixes that on the PR:
-#   it reruns scripts/regen-locks.sh, pushes the two locks as one commit, and
-#   starts CI on it. The commit says "[dependabot skip]", so Dependabot still
-#   rebases the PR, and each rebase runs the workflow again. By hand, on any
-#   branch: scripts/regen-locks.sh, or gh workflow run dependabot-locks.yml
-#   -f pr=<number>.
+#   it reruns scripts/regen-locks.sh and pushes the two locks as one commit.
+#   CI on that commit waits for you to click "Approve workflows to run" on the
+#   PR (GitHub holds runs caused by a GITHUB_TOKEN push). The commit says
+#   "[dependabot skip]", so Dependabot still rebases the PR, and each rebase
+#   runs the workflow again. By hand, on any branch: scripts/regen-locks.sh, or
+#   gh workflow run dependabot-locks.yml -f pr=<number>.
 #
 #   That CI run's pip-audit then audits the regenerated lock. A grouped bump
 #   leaves *transitive* runtime deps where they were (#242 bumped pyjwt but not
