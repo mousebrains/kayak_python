@@ -13,7 +13,9 @@ Default DAG:
   fetch ─────────┐
   fetch-usgs-ogc ┤
   fetch-licor ───┤
-                 ├──> calc-rating ──> update-gauge-cache ──> calculator ──> build ──> orphan-check ──> check-reaches
+                 ├──> calc-rating ──> update-gauge-cache ──> calculator ──> build ──┬──> publish-web-db
+                                                                                     ├──> orphan-check
+                                                                                     └──> check-reaches
 """
 
 import argparse
@@ -34,6 +36,7 @@ from kayak.cli import (
     fetch,
     fetch_licor,
     fetch_usgs_ogc,
+    publish_web_db,
 )
 from kayak.db.engine import get_engine
 from kayak.db.sources import find_orphan_sources
@@ -212,6 +215,10 @@ def _build_steps(skip_fetch: bool) -> list[_Step]:
             ),
             _Step("calculator", calculator.calculator, requires=("update-gauge-cache",)),
             _Step("build", build.build, requires=("update-gauge-cache", "calculator")),
+            # The web tier's river snapshot (separation C). A no-op while
+            # WEB_DB_PATH is unset; a failure alerts but blocks nothing below,
+            # and the previous snapshot stays in place.
+            _Step("publish-web-db", publish_web_db.publish_web_db, requires=("build",)),
             _Step("orphan-check", _orphan_check, requires=("build",)),
             _Step("check-reaches", _check_reaches, requires=("build",)),
         ]

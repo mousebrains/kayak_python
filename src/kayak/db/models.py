@@ -997,6 +997,25 @@ class ChangeRequestBridge(Base):
 # ---------------------------------------------------------------------------
 
 
+# The editor side of the schema (docs/PLAN_db_split_web_readonly.md §2):
+# accounts, sessions, magic links, proposals and the mail counter. These hold
+# PII (emails, session hashes, IPs), and no foreign key crosses between them and
+# the river tables. kayak.db.web_snapshot drops them from the web tier's copy of
+# the river DB; tests/test_db/test_editor_tables.py keeps this list complete.
+EDITOR_TABLES: frozenset[str] = frozenset(
+    {
+        "editor",
+        "editor_session",
+        "editor_magic_link",
+        "mail_send_log",
+        "change_request",
+        "change_request_attachment",
+        "edit_history",
+        "change_request_bridge",
+    }
+)
+
+
 class HucName(Base):
     """Watershed-name lookup for codes derived from `reach.huc` (HUC12).
 

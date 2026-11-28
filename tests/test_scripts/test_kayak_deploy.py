@@ -53,6 +53,7 @@ _KAYAK_CONFIG_ENV = frozenset(
     {
         "DATABASE_URL",
         "OUTPUT_DIR",
+        "WEB_DB_PATH",
         "DATASET_DIR",
         "MAP_LAYERS_DIR",
         "OSMB_DIR",
@@ -453,6 +454,8 @@ def test_activation_rolls_back_db_symlink_and_config_on_failed_health(
     me = subprocess.run(["id", "-un"], capture_output=True, text=True, check=True).stdout.strip()
 
     host_env = tmp_path / "host.env"
+    web_db = tmp_path / "webcache" / "web.db"  # the web tier's river snapshot
+    web_db.parent.mkdir()
 
     def activate(site_url: str, *, health_url: str | None) -> subprocess.CompletedProcess[str]:
         conf = _write_conf(
@@ -467,7 +470,7 @@ def test_activation_rolls_back_db_symlink_and_config_on_failed_health(
         # the subprocess env — this exercises the real KAYAK_HOST_ENV sourcing
         # path the live host depends on (PR #190 live review P1), which earlier
         # tests bypassed by injecting them directly.
-        host_env.write_text(f"SITE_URL={site_url}\nSQLITE_PATH={db}\n")
+        host_env.write_text(f"SITE_URL={site_url}\nSQLITE_PATH={db}\nWEB_DB_PATH={web_db}\n")
         env = {
             "KAYAK_DEPLOY_CONF": str(conf),
             "KAYAK_DEPLOY_ROOT": str(root),
@@ -502,8 +505,17 @@ def test_activation_rolls_back_db_symlink_and_config_on_failed_health(
     # boundary (routed through the runuser shim).
     rlog = runuser_log.read_text()
     assert ".backup" in rlog
-    for cmd in ("migrate", "sync-metadata", "import-metadata", "build"):
+    for cmd in ("migrate", "sync-metadata", "import-metadata", "build", "publish-web-db"):
         assert cmd in rlog, cmd
+    # The web snapshot was published from the migrated DB, without editor tables.
+    import sqlite3
+
+    from kayak.db.models import EDITOR_TABLES
+
+    snap = sqlite3.connect(f"file:{web_db}?mode=ro&immutable=1", uri=True)
+    snap_tables = {r[0] for r in snap.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    snap.close()
+    assert "reach" in snap_tables and not snap_tables & EDITOR_TABLES
     # Fail-closed default: a deploy WITHOUT --allow-deletes must not pass the
     # flag to sync-metadata, so the sync refuses any delete-containing diff.
     sync_lines = [ln for ln in rlog.splitlines() if "sync-metadata" in ln]
@@ -530,6 +542,9 @@ def test_activation_rolls_back_db_symlink_and_config_on_failed_health(
     assert "second.example.org" not in cfg
     # The rollback DB restore also crossed the app-user boundary.
     assert ".restore" in runuser_log.read_text()
+    # ...and the web snapshot was republished from the restored DB.
+    assert "republishing the web snapshot" in second.stderr
+    assert web_db.exists()
     # #3: the shared docroot is OUTSIDE the release, so the symlink swap doesn't
     # restore it — rollback rebuilds it from the previous release's venv. The
     # failed release's content is gone; release 1's content is back.
@@ -538,8 +553,6 @@ def test_activation_rolls_back_db_symlink_and_config_on_failed_health(
     assert "second.example.org" not in dt
     assert "first.example.org" in dt
     # DB still queryable and consumers restarted, maintenance cleared.
-    import sqlite3
-
     n = sqlite3.connect(db).execute("SELECT COUNT(*) FROM reach").fetchone()[0]
     assert n > 0
     assert not (root / "maintenance").exists()

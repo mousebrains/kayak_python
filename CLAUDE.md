@@ -81,7 +81,7 @@ pip install -e ".[dev]"              # Install in editable mode with dev deps (p
 levels --help                        # CLI entry point (registered in pyproject.toml)
 levels init-db                       # Create tables and stamp migrations (schema only)
 levels migrate                       # Apply any pending src/kayak/data/db/migrations/*.sql files
-levels pipeline                      # fetch → fetch-usgs-ogc → fetch-licor → calc-rating → update-gauge-cache → calculator → build → orphan-check → check-reaches
+levels pipeline                      # fetch → fetch-usgs-ogc → fetch-licor → calc-rating → update-gauge-cache → calculator → build → publish-web-db → orphan-check → check-reaches
 levels build                         # Generate static HTML/CSV/text to $OUTPUT_DIR (required)
 
 # Less-common subcommands (see `levels <cmd> --help` for details)
@@ -185,6 +185,7 @@ Runs these steps in order:
 4. **update-gauge-cache** — recomputes gauge-level latest observation values
 5. **calculator** — evaluates `CalcExpression` formulas referencing `LatestObservation` values
 6. **build** — generates per-state HTML pages, CSV, and text files to `$OUTPUT_DIR` (required; refuses the engine/dataset trees — S3h); inlines CSS and SVG sparklines
+6a. **publish-web-db** — refreshes the web tier's read-only river snapshot at `WEB_DB_PATH` (separation C, `docs/PLAN_db_split_web_readonly.md`; `kayak.db.web_snapshot`): an online backup with the editor tables dropped, swapped in by one rename. A no-op while `WEB_DB_PATH` is unset; a failure alerts but skips nothing, and the previous snapshot stays.
 7. **orphan-check** — soft-fails the run (after build) if any fetch-active source lacks a `gauge_source` link; the existing systemd `OnFailure` chain emails + ntfys on the non-zero exit. See `docs/done/PLAN_orphan_sources.md`.
 8. **check-reaches** — soft-fails the run (after build) if any `reach.geom` fails the format / endpoint validator (`kayak.cli.check_reaches.scan_for_issues`); raises so the same `OnFailure` chain fires.
 

@@ -29,6 +29,7 @@ from kayak.cli import (
     migrate,
     orphan_check,
     pipeline,
+    publish_web_db,
     recover_metadata,
     render_serving,
     render_units,
@@ -78,6 +79,7 @@ def main() -> None:
     trace_reach.addArgs(subparsers)
     assign_huc.addArgs(subparsers)
     emit_config.addArgs(subparsers)
+    publish_web_db.addArgs(subparsers)
     validate_config.addArgs(subparsers)
     validate_dataset.addArgs(subparsers)
     analyze_logs.addArgs(subparsers)

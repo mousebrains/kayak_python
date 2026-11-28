@@ -253,11 +253,34 @@ if [ -r /proc/meminfo ]; then
     fi
 fi
 
+# The web tier's read-only river snapshot (separation C,
+# docs/PLAN_db_split_web_readonly.md), when one is configured. The pipeline
+# republishes it every run, so a snapshot older than MAX_AGE_HOURS means
+# publishing has broken and the web is reading old data.
+WEB_DB_NOTE=""
+if [ -n "${WEB_DB_PATH:-}" ]; then
+    case "$MAX_AGE_HOURS" in
+        ''|*[!0-9]*)
+            echo "CRITICAL: MAX_AGE_HOURS must be a non-negative integer (got '${MAX_AGE_HOURS}')"
+            exit 2
+            ;;
+    esac
+    if [ ! -f "$WEB_DB_PATH" ]; then
+        echo "WARNING: web snapshot $WEB_DB_PATH is missing — see levels publish-web-db in the pipeline log"
+        exit 1
+    fi
+    if [ -n "$(find "$WEB_DB_PATH" -mmin +$((MAX_AGE_HOURS * 60)))" ]; then
+        echo "WARNING: web snapshot $WEB_DB_PATH is over ${MAX_AGE_HOURS}h old — see levels publish-web-db in the pipeline log"
+        exit 1
+    fi
+    WEB_DB_NOTE=", web snapshot fresh"
+fi
+
 # Keep silenced-but-still-watched sources visible on the green line so a parked
 # feed never becomes an invisible blind spot: suppressed = silent within its
 # weekly alert window; muted = acknowledged-dead + fully excluded.
 OK_EXTRA=""
 [ "$SUPPRESSED" -gt 0 ] && OK_EXTRA="${OK_EXTRA}, ${SUPPRESSED} silent source(s) within their ${SOURCE_ALERT_DAYS}d alert window"
 [ -n "$MUTE_CLEAN" ] && OK_EXTRA="${OK_EXTRA}, muted sources: ${MUTE_CLEAN}"
-echo "OK: Latest observation ${AGE_HOURS}h ago ($LATEST), ${RECENT_COUNT} observations in last 2h, no source due to alert (>${STALE_SOURCE_DAYS}d silent)${OK_EXTRA}, disk ${DISK_PCT}%"
+echo "OK: Latest observation ${AGE_HOURS}h ago ($LATEST), ${RECENT_COUNT} observations in last 2h, no source due to alert (>${STALE_SOURCE_DAYS}d silent)${OK_EXTRA}${WEB_DB_NOTE}, disk ${DISK_PCT}%"
 exit 0

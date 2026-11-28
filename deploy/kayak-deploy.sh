@@ -762,6 +762,7 @@ MUTATED=0
 SWITCHED=0
 CONFIG_INSTALLED=0
 DOCROOT_BUILT=0
+WEB_DB_PUBLISHED=0
 # Units that were ACTIVE before the quiesce — captured just before the stop loop.
 # Resume restarts only these (not all of KAYAK_UNITS), so a dormant-by-design
 # timer (e.g. the editor-bridge timers before go-live) is never auto-started by a
@@ -786,6 +787,19 @@ rollback() {
         run_app sqlite3 "$DB_PATH" ".restore '$PRE_BACKUP'" || \
             echo "kayak-deploy: DB RESTORE FAILED — manual recovery from $PRE_BACKUP required" >&2
         CLEAN_SCRATCH=0
+    fi
+    if [ "$WEB_DB_PUBLISHED" = 1 ]; then
+        # The web snapshot was published from the migrated DB. Republish it from
+        # the restored one so the web never reads data the rolled-back release
+        # doesn't match. This release's levels does it: the copy doesn't depend
+        # on the schema, and an older release may not have the command.
+        echo "kayak-deploy: republishing the web snapshot from the restored DB" >&2
+        if ! run_app env DATABASE_URL="sqlite:///$DB_PATH" "$LEVELS" publish-web-db \
+            >/dev/null 2>"$SCRATCH/web-db-republish.err"
+        then
+            echo "kayak-deploy: WARNING: web snapshot republish failed — see $SCRATCH/web-db-republish.err; run levels publish-web-db by hand" >&2
+            CLEAN_SCRATCH=0
+        fi
     fi
     if [ -z "$PREV_TARGET" ]; then
         # Virgin host: there is no previous release to fall back to, so ANY
@@ -941,6 +955,17 @@ log "building docroot into the shared cache ($KAYAK_DOCROOT)"
 DOCROOT_BUILT=1
 run_app env DATABASE_URL="sqlite:///$DB_PATH" DATASET_DIR="$RELEASE_DIR/dataset" \
     OUTPUT_DIR="$KAYAK_DOCROOT" "$LEVELS" build
+
+# The web tier's read-only river snapshot (separation C), when WEB_DB_PATH is
+# set in the host env (/etc/kayak/env). It must reflect the just-migrated DB
+# before the switch. Skipped entirely while unset, so an engine ref that
+# predates `levels publish-web-db` still deploys. Flag first, as for the
+# docroot: rollback republishes it from the restored DB if this started.
+if [ -n "${WEB_DB_PATH:-}" ]; then
+    log "publishing the web snapshot ($WEB_DB_PATH)"
+    WEB_DB_PUBLISHED=1
+    run_app env DATABASE_URL="sqlite:///$DB_PATH" "$LEVELS" publish-web-db
+fi
 
 # Canonical runtime config for PHP: same path, same root wrapper, same
 # secret-merge boundary as scripts/deploy.sh (PR #190 review P1 — config
