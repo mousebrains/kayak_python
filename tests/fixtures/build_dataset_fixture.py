@@ -487,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"source reach {src_id} has aw_id={src_row['aw_id']!r}; "
                 "fixture geometry must come from aw_id-NULL reaches"
             )
-        row = dict.fromkeys(layout.ordered_columns("reach"), "")
+        row: dict[str, object] = dict.fromkeys(layout.ordered_columns("reach"), "")
         row.update(
             id=fid,
             updated_at=TS,

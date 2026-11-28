@@ -1,11 +1,13 @@
 """Tests for kayak.cli.fetch helpers."""
 
 from types import SimpleNamespace
+from typing import cast
 from unittest import mock
 
 import pytest
 
 from kayak.cli.fetch import _get_content, _get_content_from_file, _hour_allowed, _safe_subpath
+from kayak.parsers.base import BaseParser
 
 # ---------------------------------------------------------------------------
 # _hour_allowed
@@ -419,7 +421,7 @@ def test_apply_unknown_station_policy_classification():
         work = _FetchWork(
             url="u", raw_url="u", parser_name="p", source_id=None, unknown_station_policy=policy
         )
-        return _apply_unknown_station_policy(work, parser)
+        return _apply_unknown_station_policy(work, cast(BaseParser, parser))
 
     assert _verdict(None) is True  # default
     assert _verdict("") is True
@@ -470,7 +472,7 @@ def test_process_work_item_writes_fetch_state():
             source_id=1,
             fetch_url_id=1,
         )
-        content = {"https://example.com/d": "data"}
+        content: dict[str, str | None] = {"https://example.com/d": "data"}
 
         with mock.patch("kayak.cli.fetch.get_parser_class", return_value=_StubParser):
             assert _process_work_item(session, w, content, _args()) is False
@@ -480,4 +482,5 @@ def test_process_work_item_writes_fetch_state():
             _process_work_item(session, w, content, _args())
 
         assert session.query(FetchState).count() == 1
-        assert session.get(FetchState, 1).last_fetched_at is not None
+        state = session.get(FetchState, 1)
+        assert state is not None and state.last_fetched_at is not None

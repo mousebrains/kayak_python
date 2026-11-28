@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -137,7 +138,7 @@ def apply_change(
     applied_json: dict,
     *,
     updated_at: str,
-    expected_base: dict[str, str] | None = None,
+    expected_base: Mapping[str, object] | None = None,
 ) -> list[PatchResult]:
     """Apply an endorsed diff to *dataset_dir*; return the per-file results.
 
@@ -173,7 +174,7 @@ def _apply_reach(
     target_id: int,
     diff: object,
     updated_at: str,
-    expected_base: dict[str, str] | None,
+    expected_base: Mapping[str, object] | None,
 ) -> PatchResult:
     updates = _validate_diff(diff, allowed=REACH_ALLOWED_FIELDS, label="reach")
     return _patch_row(
@@ -190,7 +191,7 @@ def _apply_gauge(
     dataset_dir: Path,
     target_id: int,
     diff: object,
-    expected_base: dict[str, str] | None,
+    expected_base: Mapping[str, object] | None,
 ) -> PatchResult:
     path = dataset_dir / "gauge.csv"
     updates = _validate_diff(diff, allowed=GAUGE_ALLOWED_FIELDS, label="gauge")
@@ -245,7 +246,7 @@ def _patch_row(
     target_id: int,
     updates: dict[str, str],
     *,
-    expected_base: dict[str, str] | None,
+    expected_base: Mapping[str, object] | None,
     stamp: dict[str, str] | None,
     label: str,
 ) -> PatchResult:
@@ -347,7 +348,7 @@ def _ensure_no_drift(
     target_id: int,
     row: dict[str, str],
     updates: dict[str, str],
-    expected_base: dict[str, str] | None,
+    expected_base: Mapping[str, object] | None,
     label: str,
 ) -> None:
     """Fail-closed drift check: every updated field must match its reviewed base.

@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import pytest
@@ -69,7 +69,9 @@ _KAYAK_CONFIG_ENV = frozenset(
 )
 
 
-def _run(args: list[str], env_overrides: dict[str, str | None], timeout: int = 600):
+def _run(
+    args: list[str], env_overrides: Mapping[str, str | None], timeout: int = 600
+) -> subprocess.CompletedProcess[str]:
     # Start from a hermetic base: the inherited env MINUS kayak's config vars
     # (see _KAYAK_CONFIG_ENV) so a concurrent test can't poison the staged
     # engine. A None override still REMOVES a key (vs "" which stays "set").

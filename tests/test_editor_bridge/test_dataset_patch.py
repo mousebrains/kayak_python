@@ -311,7 +311,7 @@ def test_drift_ok_when_base_matches(dataset):
 
 def test_apply_change_rejects_site_and_source(dataset):
     with pytest.raises(DatasetPatchError, match="unsupported target_type"):
-        apply_change(dataset, "site", None, {"body": "hi"}, updated_at="x")
+        apply_change(dataset, "site", 1, {"body": "hi"}, updated_at="x")
     with pytest.raises(DatasetPatchError, match="unsupported target_type"):
         apply_change(dataset, "source", 5, {"source": {"name": "x"}}, updated_at="x")
 

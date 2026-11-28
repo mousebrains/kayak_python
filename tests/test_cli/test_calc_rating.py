@@ -1,7 +1,7 @@
 """Tests for the calc-rating CLI command."""
 
+from argparse import Namespace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from kayak.cli.calc_rating import calc_rating
@@ -51,7 +51,7 @@ def _run_calc_rating(session):
         patch.object(session, "close", _noop),
         patch.object(session, "commit", _noop),
     ):
-        calc_rating(SimpleNamespace())
+        calc_rating(Namespace())
 
 
 def test_gauge_to_flow_conversion(session):

@@ -369,7 +369,9 @@ def test_gradient_only_applies_gradient_leaves_metadata(tmp_path, monkeypatch):
     assert _reach_gradients(dst) == {1: "GP1", 2: "GP2"}
     eng = create_engine(f"sqlite:///{dst}")
     with eng.connect() as c:
-        names = dict(c.execute(text("SELECT id, name FROM reach ORDER BY id")).all())
+        names: dict[int, str] = {
+            r[0]: r[1] for r in c.execute(text("SELECT id, name FROM reach ORDER BY id"))
+        }
     eng.dispose()
     assert names == {1: "orig1", 2: "orig2"}  # names untouched (CSV upsert skipped)
 

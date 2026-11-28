@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal
+from typing import cast
 
 import pytest
 
 from kayak.cli import check_reaches
+from kayak.db.models import Reach
 
 
 class _FakeReach:
@@ -17,10 +20,10 @@ class _FakeReach:
         *,
         id: int = 1,
         geom: str | None = None,
-        latitude_start: float | None = None,
-        longitude_start: float | None = None,
-        latitude_end: float | None = None,
-        longitude_end: float | None = None,
+        latitude_start: Decimal | float | None = None,
+        longitude_start: Decimal | float | None = None,
+        latitude_end: Decimal | float | None = None,
+        longitude_end: Decimal | float | None = None,
         display_name: str | None = None,
         aw_id: int | None = None,
         length: float | None = None,
@@ -44,6 +47,11 @@ class _FakeReach:
         self.gradient_profile = gradient_profile
 
 
+def _check_one(reach: _FakeReach, *, endpoint_tol_deg: float) -> list[str]:
+    """Run the validator on the fake; it reads only the attributes the fake carries."""
+    return check_reaches._check_one(cast(Reach, reach), endpoint_tol_deg=endpoint_tol_deg)
+
+
 _DEFAULT_TOL = 0.003
 
 
@@ -55,24 +63,24 @@ def test_clean_reach_returns_no_issues() -> None:
         latitude_end=44.108000,
         longitude_end=-122.018000,
     )
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_linestring_wrapper_is_flagged() -> None:
     r = _FakeReach(geom="LINESTRING(-122.0 44.0,-122.1 44.1)")
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("wrapper" in i.lower() for i in issues)
 
 
 def test_out_of_range_coord_is_flagged() -> None:
     r = _FakeReach(geom="-122.0 44.0,-122.1 999.0")
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("latitude" in i for i in issues)
 
 
 def test_single_vertex_is_flagged() -> None:
     r = _FakeReach(geom="-122.0 44.0")
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("only 1 vertex" in i for i in issues)
 
 
@@ -86,7 +94,7 @@ def test_endpoint_drift_on_start_is_flagged() -> None:
         latitude_end=44.1,
         longitude_end=-122.1,
     )
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("first geom vertex" in i for i in issues)
 
 
@@ -98,7 +106,7 @@ def test_endpoint_drift_on_end_is_flagged() -> None:
         latitude_end=45.0,  # mismatched
         longitude_end=-122.1,
     )
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("last geom vertex" in i for i in issues)
 
 
@@ -106,15 +114,13 @@ def test_missing_endpoint_columns_skips_drift_check() -> None:
     # latitude_start / longitude_start NULL — we can't check drift but
     # other validation still applies.
     r = _FakeReach(geom="-122.0 44.0,-122.1 44.1")
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert issues == []
 
 
 def test_decimal_endpoint_columns_work() -> None:
     # SQLAlchemy hands back Decimal for the lat/lon columns in practice;
     # the drift helper must cast to float to subtract from a parsed float.
-    from decimal import Decimal
-
     r = _FakeReach(
         geom="-122.0 44.0,-122.1 44.1",
         latitude_start=Decimal("44.000001"),
@@ -122,14 +128,14 @@ def test_decimal_endpoint_columns_work() -> None:
         latitude_end=Decimal("44.100000"),
         longitude_end=Decimal("-122.100000"),
     )
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_empty_geom_skips_all_checks() -> None:
     r = _FakeReach(geom=None)
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
     r = _FakeReach(geom="")
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_check_one_continues_through_wrapper_to_find_more() -> None:
@@ -137,7 +143,7 @@ def test_check_one_continues_through_wrapper_to_find_more() -> None:
     # the wrapper issue AND surface the parse failure that follows from
     # the wrapper, rather than aborting on the first.
     r = _FakeReach(geom="LINESTRING(-122.0 44.0,-122.1 44.1)")
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     # The wrapper message must be present; the second issue (parse
     # failure due to "LINESTRING(-122.0" not being a valid number) is
     # also expected.
@@ -156,7 +162,7 @@ def test_elevation_complete_reach_has_no_elevation_issue() -> None:
         elevation_lost=867.0,
         gradient=77.3,
     )
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_missing_elevation_is_flagged() -> None:
@@ -171,7 +177,7 @@ def test_missing_elevation_is_flagged() -> None:
         elevation_lost=867.0,
         gradient=77.3,
     )
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert len(issues) == 1
     assert "elevation" in issues[0]
     assert "elevation_lost" not in issues[0]
@@ -189,7 +195,7 @@ def test_all_three_elevation_columns_null_lists_them_together() -> None:
         elevation_lost=None,
         gradient=None,
     )
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert len(issues) == 1
     assert "elevation, elevation_lost, gradient" in issues[0]
 
@@ -206,7 +212,7 @@ def test_no_length_skips_elevation_check() -> None:
         elevation_lost=None,
         gradient=None,
     )
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_no_endpoints_skips_elevation_check() -> None:
@@ -218,7 +224,7 @@ def test_no_endpoints_skips_elevation_check() -> None:
         length=11.22,
         elevation=None,
     )
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_elevation_check_runs_even_without_geom() -> None:
@@ -235,7 +241,7 @@ def test_elevation_check_runs_even_without_geom() -> None:
         elevation_lost=None,
         gradient=None,
     )
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert len(issues) == 1
     assert "NULL despite endpoints + length present" in issues[0]
 
@@ -250,7 +256,7 @@ def test_elevation_check_coexists_with_geom_checks() -> None:
         longitude_end=-122.1,
         length=11.22,
     )
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("wrapper" in i.lower() for i in issues)
     assert any("NULL despite endpoints" in i for i in issues)
 
@@ -285,7 +291,7 @@ def test_known_real_extreme_peak_is_not_flagged() -> None:
     )
     known_id = next(iter(check_reaches._KNOWN_REAL_EXTREME_PEAKS))
     r = _FakeReach(id=known_id, gradient_profile=profile)
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_extreme_peak_in_gradient_profile_is_flagged() -> None:
@@ -314,7 +320,7 @@ def test_extreme_peak_in_gradient_profile_is_flagged() -> None:
         }
     )
     r = _FakeReach(gradient_profile=profile)
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("2200 ft/mi" in i for i in issues)
     assert any("review for trace/waterfall realism" in i for i in issues)
 
@@ -347,12 +353,12 @@ def test_normal_gradient_profile_is_not_flagged() -> None:
         }
     )
     r = _FakeReach(gradient_profile=profile)
-    assert check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
+    assert _check_one(r, endpoint_tol_deg=_DEFAULT_TOL) == []
 
 
 def test_malformed_gradient_profile_is_flagged() -> None:
     r = _FakeReach(gradient_profile="not-json")
-    issues = check_reaches._check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
+    issues = _check_one(r, endpoint_tol_deg=_DEFAULT_TOL)
     assert any("not valid JSON" in i for i in issues)
 
 

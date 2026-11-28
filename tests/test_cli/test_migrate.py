@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import Engine, text
 
 from kayak.cli import migrate as migrate_mod
 
@@ -182,7 +182,7 @@ def test_split_statements_accepts_every_committed_migration() -> None:
 
 
 def test_apply_pending_runs_only_unapplied(
-    tmp_path: Path, monkeypatch: object, engine: object
+    tmp_path: Path, monkeypatch: object, engine: Engine
 ) -> None:
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir()
@@ -210,7 +210,7 @@ def test_apply_pending_runs_only_unapplied(
         assert versions == {"0001", "0002"}
 
 
-def test_check_exits_nonzero_when_a_migration_is_pending(tmp_path: Path, engine: object) -> None:
+def test_check_exits_nonzero_when_a_migration_is_pending(tmp_path: Path, engine: Engine) -> None:
     # The deploy guard: a migration file on disk but not yet in
     # schema_migrations must make `levels migrate --check` exit non-zero, so
     # scripts/deploy.sh refuses to deploy against a half-migrated DB.
@@ -229,7 +229,7 @@ def test_check_exits_nonzero_when_a_migration_is_pending(tmp_path: Path, engine:
     assert "0001" in str(exc.value)
 
 
-def test_check_passes_when_all_applied(tmp_path: Path, engine: object) -> None:
+def test_check_passes_when_all_applied(tmp_path: Path, engine: Engine) -> None:
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir()
     (migrations_dir / "0001_widget.sql").write_text("CREATE TABLE widget (id INTEGER PRIMARY KEY);")
@@ -243,7 +243,7 @@ def test_check_passes_when_all_applied(tmp_path: Path, engine: object) -> None:
         migrate_mod.migrate(_make_args(check=True))
 
 
-def test_check_passes_when_migrations_dir_absent(tmp_path: Path, engine: object) -> None:
+def test_check_passes_when_migrations_dir_absent(tmp_path: Path, engine: Engine) -> None:
     # No migrations dir at all → discover_migrations() returns [] → --check is a
     # clean pass, never a false abort that would wedge a deploy.
     missing_dir = tmp_path / "does-not-exist"
@@ -254,7 +254,7 @@ def test_check_passes_when_migrations_dir_absent(tmp_path: Path, engine: object)
         migrate_mod.migrate(_make_args(check=True))  # must not raise
 
 
-def test_stamp_records_without_running(tmp_path: Path, engine: object) -> None:
+def test_stamp_records_without_running(tmp_path: Path, engine: Engine) -> None:
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir()
     # SQL that would error if executed (table doesn't exist) — confirms stamp
@@ -272,7 +272,7 @@ def test_stamp_records_without_running(tmp_path: Path, engine: object) -> None:
         assert migrate_mod.apply_pending() == []
 
 
-def test_no_transaction_marker_disables_fk_cascade(tmp_path: Path, engine: object) -> None:
+def test_no_transaction_marker_disables_fk_cascade(tmp_path: Path, engine: Engine) -> None:
     """A migration tagged ``@no_transaction`` runs in autocommit so its
     ``PRAGMA foreign_keys=OFF`` actually takes effect. Without the marker the
     PRAGMA is silently ignored mid-transaction and ``DROP TABLE parent`` fires
@@ -317,7 +317,7 @@ def test_no_transaction_marker_disables_fk_cascade(tmp_path: Path, engine: objec
         assert "note" in cols
 
 
-def test_ensure_tracking_table_adds_digest_to_legacy_db(engine: object) -> None:
+def test_ensure_tracking_table_adds_digest_to_legacy_db(engine: Engine) -> None:
     # The live-host transition: a pre-S9a DB has a 2-column schema_migrations.
     # _ensure_tracking_table must add the `digest` column idempotently and leave
     # legacy rows in place (NULL digest, tolerated).
@@ -345,7 +345,7 @@ def test_ensure_tracking_table_adds_digest_to_legacy_db(engine: object) -> None:
         assert legacy is None  # legacy row tolerated with a NULL digest
 
 
-def test_stamp_all_known_records_digests(tmp_path: Path, engine: object) -> None:
+def test_stamp_all_known_records_digests(tmp_path: Path, engine: Engine) -> None:
     migrations_dir = tmp_path / "migrations"
     migrations_dir.mkdir()
     (migrations_dir / "0001_a.sql").write_text("SELECT 1;")

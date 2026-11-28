@@ -144,7 +144,7 @@ pytest -k test_store_observation  # Run a single test
 # Linting
 ruff check src/ tests/            # Lint
 ruff format src/ tests/           # Format
-mypy src/                         # Type check
+make typecheck                    # Type check (CI's mypy scope)
 
 # All checks (via Makefile)
 make check                        # lint + typecheck + test

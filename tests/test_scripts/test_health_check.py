@@ -32,7 +32,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, update
 from sqlalchemy.orm import Session
 
 from kayak.db.models import (
@@ -252,9 +252,7 @@ class TestPerSourceFreshness:
         _seed_source(session, "a", latest=_utcnow() - timedelta(minutes=30))
         _seed_source(session, "calc", ogc=True, latest=_utcnow() - timedelta(days=30))
         # Rewrite the agency: same no-fetch_url shape, but not USGS.
-        session.execute(
-            Source.__table__.update().where(Source.name == "calc").values(agency="calc")
-        )
+        session.execute(update(Source).where(Source.name == "calc").values(agency="calc"))
         session.commit()
         result = _run_health_check(db_path, tmp_path)
         assert result.returncode == 0, result.stdout + result.stderr

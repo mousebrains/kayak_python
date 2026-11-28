@@ -79,9 +79,10 @@ def test_known_subcommands_registered():
     pipeline.addArgs(subparsers)
 
     # _subparsers is a list of _SubParsersAction; choices holds the names
-    registered = set()
+    registered: set[str] = set()
+    assert parser._subparsers is not None
     for action in parser._subparsers._actions:
-        if hasattr(action, "choices") and action.choices:
+        if isinstance(action, argparse._SubParsersAction):
             registered.update(action.choices.keys())
 
     assert expected.issubset(registered)

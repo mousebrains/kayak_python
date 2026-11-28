@@ -45,6 +45,8 @@ import ast
 import re
 from pathlib import Path
 
+from sqlalchemy import Table
+
 from kayak.dataset import layout
 from kayak.db.models import Base
 
@@ -96,7 +98,7 @@ def _dataset_owned() -> tuple[set[str], set[str]]:
     classes = {
         mapper.class_.__name__
         for mapper in Base.registry.mappers
-        if mapper.local_table is not None and mapper.local_table.name in tables
+        if isinstance(mapper.local_table, Table) and mapper.local_table.name in tables
     }
     return classes, tables
 

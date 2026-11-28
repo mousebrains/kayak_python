@@ -1,7 +1,7 @@
 """Tests for the calculator CLI command and _safe_eval."""
 
+from argparse import Namespace
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -142,7 +142,7 @@ def _run_calculator(session):
         patch.object(session, "close", _noop),
         patch.object(session, "commit", _noop),
     ):
-        calculator(SimpleNamespace())
+        calculator(Namespace())
 
 
 def test_simple_expression(session):

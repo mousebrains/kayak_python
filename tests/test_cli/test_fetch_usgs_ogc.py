@@ -220,7 +220,7 @@ def test_celsius_to_fahrenheit(session):
 
 def test_unknown_site_skipped(session):
     """Observations for sites not in the site_map are skipped."""
-    site_map = {}  # empty — no known sites
+    site_map: dict[str, int] = {}  # empty — no known sites
 
     features = [_make_feature("99999999", "00060", 500.0, "2026-02-28T10:00:00Z")]
     response = _make_geojson_response(features)
