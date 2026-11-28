@@ -19,6 +19,11 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  # dependabot-locks.yml starts CI this way after pushing regenerated locks onto
+  # a Dependabot branch: a push made with GITHUB_TOKEN only creates pull_request
+  # runs that wait for "Approve workflows to run", but workflow_dispatch always
+  # runs.
+  workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -321,32 +326,13 @@ jobs:
       # ``-m ''`` overrides the project default ``-m 'not slow'`` so the
       # integration test still gates merges in CI. Coverage threshold only
       # makes sense once, so attach it to the 3.13 leg.
-      - name: requirements-prod.lock drift check
-        # kayak-deploy installs the release venv from this hash-pinned export
-        # (PR #190: dependency resolution must not happen at deploy time), so
-        # it must stay in lockstep with uv.lock. Regenerate with:
-        #   uv export --no-dev --no-emit-project --format requirements-txt > requirements-prod.lock
-        run: |
-          uv export --no-dev --no-emit-project --format requirements-txt -q > /tmp/req-prod.lock
-          diff -u requirements-prod.lock /tmp/req-prod.lock || {
-            echo "::error::requirements-prod.lock is out of date — regenerate with the uv export command above"
-            exit 1
-          }
-
-      - name: requirements-build.lock drift check
-        # kayak-deploy builds the wheel with --no-build-isolation from this
-        # hash-pinned PEP 517 backend (PR #190: the build backend must not be
-        # network-resolved or unpinned at deploy time), so it must track
-        # pyproject.toml's [build-system].requires. Regenerate with:
-        #   python3 -c "import tomllib; print(chr(10).join(tomllib.load(open('pyproject.toml','rb'))['build-system']['requires']))" \
-        #     | uv pip compile --generate-hashes - > requirements-build.lock
-        run: |
-          python3 -c "import tomllib; print(chr(10).join(tomllib.load(open('pyproject.toml','rb'))['build-system']['requires']))" \
-            | uv pip compile --generate-hashes -q - > /tmp/req-build.lock
-          diff -u requirements-build.lock /tmp/req-build.lock || {
-            echo "::error::requirements-build.lock is out of date vs pyproject.toml [build-system].requires — regenerate with the command above"
-            exit 1
-          }
+      - name: Exported lock drift check
+        # kayak-deploy installs the release venv from requirements-prod.lock and
+        # builds the wheel from requirements-build.lock, both hash-pinned (PR
+        # #190: no dependency resolution at deploy time), so both must stay in
+        # lockstep with uv.lock and [build-system].requires. Regenerate with
+        # scripts/regen-locks.sh; on Dependabot PRs, dependabot-locks.yml does it.
+        run: scripts/regen-locks.sh --check
 
       # Two -n auto passes in SEPARATE processes. The slow deploy tests must not
       # share an xdist worker with the light suite, and they run UNINSTRUMENTED:
