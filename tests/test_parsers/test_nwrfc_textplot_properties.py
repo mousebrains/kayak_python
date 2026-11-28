@@ -8,14 +8,15 @@ testing. The contract surface:
 - Station is the ``?id=…`` query parameter on the URL.
 - Column schema is inferred from a header row whose cells match
   ``_LABEL_TO_DTYPE`` (``stage`` → gauge, ``discharge`` → flow,
-  ``inflow`` → inflow). Pages without that header fall back to a
-  1-column inflow/flow heuristic.
+  ``inflow`` → inflow). The header's Observed ``Date/Time (PDT)`` cell
+  names the fixed offset every row is printed at. A page without that
+  header, or whose Observed cell names no known zone, stores nothing.
 - Future timestamps are dropped; negative values are dropped.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -31,33 +32,34 @@ _HSETTINGS = settings(
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 
+_PDT = timezone(timedelta(hours=-7))  # the fixed offset a "(PDT)" page prints at
 _STATION = "TSTLID"
 _BASE_URL = f"test://nwrfc/textplot?id={_STATION}&pe=HG"
 
 
 def _recent_textplot_date(hours_back: int = 1) -> str:
-    """NWRFC textPlot uses ``YYYY-MM-DD HH:MM``."""
-    when = datetime.now(UTC) - timedelta(hours=hours_back)
+    """NWRFC textPlot uses ``YYYY-MM-DD HH:MM`` at the header's fixed offset."""
+    when = (datetime.now(UTC) - timedelta(hours=hours_back)).astimezone(_PDT)
     return when.replace(microsecond=0).strftime("%Y-%m-%d %H:%M")
 
 
 def _future_textplot_date(hours_ahead: int = 1) -> str:
-    when = datetime.now(UTC) + timedelta(hours=hours_ahead)
+    when = (datetime.now(UTC) + timedelta(hours=hours_ahead)).astimezone(_PDT)
     return when.replace(microsecond=0).strftime("%Y-%m-%d %H:%M")
 
 
 def _make_single_column_body(
     *, when: str, value: str | float, column_label: str = "Discharge"
 ) -> str:
-    """One-column observed-only textPlot HTML body.
+    """One-column observed-only textPlot HTML body, the simplest end-to-end path.
 
-    The parser's no-header fallback path emits ``[DataType.flow]`` (or
-    ``[DataType.inflow]`` if "inflow" appears verbatim in the body),
-    so this shape exercises the simplest end-to-end path.
+    Its header row is what makes it storable: the ``(PDT)`` cell is the page's
+    zone. Without it every "never stored" property below would pass vacuously,
+    which ``test_recent_row_is_stored`` guards against.
     """
     return (
         "<html><body><table>\n"
-        f"<tr><td>{column_label}</td></tr>\n"
+        f"<tr><td>Date/Time (PDT)</td><td>{column_label}</td></tr>\n"
         f"<tr><td>{when}</td><td>{value}</td></tr>\n"
         "</table></body></html>\n"
     )
@@ -86,8 +88,7 @@ def _new_parser(session, sample_source: Source) -> NWRFCTextPlotParser:
 def test_parse_never_raises_on_well_formed_body(session, sample_source, column_label, value):
     """Parser handles any column-label x value combo without raising.
 
-    Includes the no-header / unknown-label fallback path (where
-    ``_infer_value_columns`` returns 1-column flow/inflow) and the
+    Includes the unknown and empty labels (the page is refused) and the
     happy paths (Stage / Discharge / Inflow).
     """
     payload = _make_single_column_body(
@@ -97,6 +98,21 @@ def test_parse_never_raises_on_well_formed_body(session, sample_source, column_l
     )
     parser = _new_parser(session, sample_source)
     parser.parse(payload)
+
+
+def test_recent_row_is_stored(session, sample_source):
+    """Positive control for the "never stored" properties below.
+
+    They assert an empty result, which a body the parser refuses outright
+    would also satisfy. This pins that the shared body shape is stored
+    when its row is valid, at the right instant.
+    """
+    when = _recent_textplot_date(2)
+    _new_parser(session, sample_source).parse(_make_single_column_body(when=when, value=100.0))
+    obs = session.query(Observation).filter_by(source_id=sample_source.id).all()
+    assert [o.value for o in obs] == [100.0]
+    expected = datetime.strptime(when, "%Y-%m-%d %H:%M").replace(tzinfo=_PDT)
+    assert obs[0].observed_at.replace(tzinfo=UTC) == expected.astimezone(UTC)
 
 
 # Property 2 -----------------------------------------------------------

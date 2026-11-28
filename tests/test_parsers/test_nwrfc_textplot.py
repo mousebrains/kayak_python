@@ -3,10 +3,14 @@
 from kayak.db.models import DataType, FetchUrl, Observation, Source
 from kayak.parsers.nwrfc_textplot import NWRFCTextPlotParser
 
+# The fixtures below carry the header row a real page has: the Observed
+# Date/Time cell's "(PDT)" is the page's timezone, and a page without one
+# (or without a header row at all) stores nothing.
+
 TEXTPLOT_FLOW = """\
 <html><body>
 <table>
-<tr><td>Discharge</td><td>Forecast</td></tr>
+<tr><td>Date/Time (PDT)</td><td>Discharge</td><td>Date/Time (PDT)</td><td>Discharge</td></tr>
 <tr>
 <td>2024-06-15 12:00</td>
 <td>1520.0</td>
@@ -26,7 +30,7 @@ TEXTPLOT_FLOW = """\
 TEXTPLOT_INFLOW = """\
 <html><body>
 <table>
-<tr><td>Inflow</td><td>Forecast</td></tr>
+<tr><td>Date/Time (PDT)</td><td>Inflow</td><td>Date/Time (PDT)</td><td>Inflow</td></tr>
 <tr>
 <td>2024-06-15 12:00</td>
 <td>800.0</td>
@@ -40,7 +44,7 @@ TEXTPLOT_EMPTY = ""
 
 TEXTPLOT_FUTURE = """\
 <html><body><table>
-<tr><td>Discharge</td></tr>
+<tr><td>Date/Time (PDT)</td><td>Discharge</td></tr>
 <tr>
 <td>2099-01-01 00:00</td>
 <td>9999.0</td>
@@ -50,7 +54,7 @@ TEXTPLOT_FUTURE = """\
 
 TEXTPLOT_NEGATIVE = """\
 <html><body><table>
-<tr><td>Discharge</td></tr>
+<tr><td>Date/Time (PDT)</td><td>Discharge</td></tr>
 <tr>
 <td>2024-06-15 12:00</td>
 <td>-100.0</td>
@@ -335,8 +339,60 @@ class TestNWRFCTextPlotUnmappedColumn:
         assert parser._infer_value_columns(TEXTPLOT_HP_POOL_HEIGHT) == []
         assert parser._infer_value_columns(TEXTPLOT_MIXED_KNOWN_AND_UNKNOWN) == []
 
-    def test_headerless_bodies_still_use_the_heuristic(self):
-        """The fallback survives for the case it was actually written for."""
+    def test_one_column_headers_map_their_label(self):
         parser = NWRFCTextPlotParser.__new__(NWRFCTextPlotParser)
         assert parser._infer_value_columns(TEXTPLOT_FLOW) == [DataType.flow]
         assert parser._infer_value_columns(TEXTPLOT_INFLOW) == [DataType.inflow]
+
+
+# A body with rows but no Date/Time header row: the shape the old 1-column
+# flow/inflow guess served. A "(PDT)" elsewhere on the page doesn't make it
+# storable, because it isn't the Observed header's.
+TEXTPLOT_HEADERLESS = """\
+<html><body><table>
+<caption>Observed (PDT)</caption>
+<tr><td>Discharge</td><td>Forecast</td></tr>
+<tr><td>2024-06-15 12:00</td><td>1520.0</td><td>2024-06-16 00:00</td><td>1600</td></tr>
+</table></body></html>
+"""
+
+# The Observed Date/Time cell names no zone; only the Forecast half's does.
+TEXTPLOT_OBSERVED_UNMARKED = """\
+<html><body><table>
+<tr><td>Date/Time</td><td>Discharge</td><td>Date/Time (PDT)</td><td>Discharge</td></tr>
+<tr><td>2024-06-15 12:00</td><td>1520.0</td><td>2024-06-16 00:00</td><td>1600</td></tr>
+</table></body></html>
+"""
+
+
+class TestNWRFCTextPlotZoneRefusal:
+    """A page that doesn't state its rows' zone stores nothing (#231).
+
+    The old parser searched the whole page for "(pdt)" and then "(pst)",
+    and with neither it read the rows as UTC, a silent 7-8 hour shift.
+    """
+
+    def test_headerless_body_stores_nothing(self, session):
+        src = _make_source(session, name="headerless")
+        parser = NWRFCTextPlotParser(
+            url="https://www.nwrfc.noaa.gov/station/flowplot/textPlot.cgi?id=HDRW&pe=QR",
+            session=session,
+            source_id=src.id,
+        )
+        assert parser._infer_value_columns(TEXTPLOT_HEADERLESS) == []
+        assert parser.parse(TEXTPLOT_HEADERLESS) == 0
+        assert session.query(Observation).filter_by(source_id=src.id).all() == []
+
+    def test_unmarked_observed_header_stores_nothing(self, session, caplog):
+        src = _make_source(session, name="unmarked")
+        parser = NWRFCTextPlotParser(
+            url="https://www.nwrfc.noaa.gov/station/flowplot/textPlot.cgi?id=UNMW&pe=QR",
+            session=session,
+            source_id=src.id,
+        )
+        with caplog.at_level("ERROR"):
+            assert parser.parse(TEXTPLOT_OBSERVED_UNMARKED) == 0
+        assert session.query(Observation).filter_by(source_id=src.id).all() == []
+        errors = [r for r in caplog.records if "names no known timezone" in r.getMessage()]
+        assert len(errors) == 1
+        assert "UNMW" in errors[0].getMessage()

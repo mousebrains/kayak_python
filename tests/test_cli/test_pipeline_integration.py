@@ -26,7 +26,7 @@ from __future__ import annotations
 import json
 from argparse import Namespace
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -128,11 +128,12 @@ _PARSER_FIXTURES: list[_ParserFixture] = [
     _ParserFixture(
         parser_id="nwrfc.textplot",
         url="test://nwrfc-textplot/cgi?id=NTPLID&pe=HG",
-        # No "(PDT)"/"(PST)" in the body, so parse_datetime stamps UTC on
-        # naive timestamps (matching what we want for the test fixture).
+        # The Observed header's "(PST)" is the page's zone: every row is
+        # printed at UTC-8, and a page without the marker stores nothing.
+        # _format_timestamps renders {t1}/{t2} at that offset to match.
         sample_template=(
             "<html><body><table>\n"
-            "<tr><td>Date/Time</td><td>Stage</td><td>Discharge</td></tr>\n"
+            "<tr><td>Date/Time (PST)</td><td>Stage</td><td>Discharge</td></tr>\n"
             "<tr><td>{t1}</td><td>4.20</td><td>520</td></tr>\n"
             "<tr><td>{t2}</td><td>4.30</td><td>545</td></tr>\n"
             "</table></body></html>\n"
@@ -207,7 +208,7 @@ def _format_timestamps(fixture: _ParserFixture) -> tuple[str, str]:
     Each parser eats a different timestamp shape:
       * nwps                 — ``2025-…T…Z``
       * nwrfc.xml            — ``2025-…T…:…:…`` (parse_datetime, UTC stamp)
-      * nwrfc.textplot       — ``YYYY-MM-DD HH:MM``
+      * nwrfc.textplot       — ``YYYY-MM-DD HH:MM`` at the header's fixed UTC-8
       * usace.cda            — ``2025-…T…:…:…``
       * usbr                 — ``MM/DD/YYYY HH:MM``
       * wa.gov               — ``MM/DD/YYYY HH:MM``
@@ -218,7 +219,8 @@ def _format_timestamps(fixture: _ParserFixture) -> tuple[str, str]:
     elif fixture.parser_id in ("nwrfc.xml", "usace.cda"):
         f1, f2 = t1.strftime("%Y-%m-%dT%H:%M:%S"), t2.strftime("%Y-%m-%dT%H:%M:%S")
     elif fixture.parser_id == "nwrfc.textplot":
-        f1, f2 = t1.strftime("%Y-%m-%d %H:%M"), t2.strftime("%Y-%m-%d %H:%M")
+        pst = timezone(timedelta(hours=-8))
+        f1, f2 = (t.astimezone(pst).strftime("%Y-%m-%d %H:%M") for t in (t1, t2))
     elif fixture.parser_id in ("usbr", "wa.gov"):
         f1, f2 = t1.strftime("%m/%d/%Y %H:%M"), t2.strftime("%m/%d/%Y %H:%M")
     else:
