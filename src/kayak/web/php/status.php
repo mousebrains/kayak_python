@@ -67,7 +67,13 @@ $db = get_db();
 
 // build_at — mtime of index.html, the build's authoritative landing page.
 // The build writes index.html last, so its mtime tracks "build finished".
-$index_path = __DIR__ . '/index.html';
+// Data files come from the served docroot (DOCUMENT_ROOT), not __DIR__:
+// since the 2026-11-27 hardening the PHP code runs from the immutable
+// release (/opt/kayak/current/php) while nginx passes the docroot.
+$doc_root = is_string($_SERVER['DOCUMENT_ROOT'] ?? null) && $_SERVER['DOCUMENT_ROOT'] !== ''
+    ? $_SERVER['DOCUMENT_ROOT']
+    : __DIR__;
+$index_path = $doc_root . '/index.html';
 $build_mtime = file_exists($index_path) ? filemtime($index_path) : false;
 $build_at = $build_mtime !== false ? gmdate('Y-m-d\TH:i:s\Z', $build_mtime) : null;
 
@@ -115,7 +121,7 @@ foreach ($stmt->fetchAll() as $r) {
 // recomputing reach-status math in PHP. The build wrote it minutes
 // ago; the structure is {gauge_id: {s: "low|okay|high|unknown", ...}}
 // plus a _meta key the loop skips.
-$gauges_path = __DIR__ . '/static/gauges-state.json';
+$gauges_path = $doc_root . '/static/gauges-state.json';
 $gauges_by_status = ['low' => 0, 'okay' => 0, 'high' => 0, 'unknown' => 0];
 $gauges_with_status = 0;
 if (file_exists($gauges_path)) {

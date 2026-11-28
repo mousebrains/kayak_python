@@ -5,7 +5,8 @@ declare(strict_types=1);
 /**
  * Editor auth helpers — sessions + CSRF + feature flag.
  *
- * Cookies:
+ * Cookies (named `__Host-ed_sess` / `__Host-ed_csrf` on HTTPS, bare
+ * `ed_sess` / `ed_csrf` on plain-HTTP dev/test hosts — see _auth_cookie_name):
  *   ed_sess  Random 32-byte hex value; only sha256(value) stored server-side.
  *            7-day flat expiry. HttpOnly, Secure on HTTPS, SameSite=Strict, Path=/.
  *   ed_csrf  Random 32-byte hex value. Double-submit CSRF token. Same flags.
@@ -65,6 +66,22 @@ const EDITOR_SESSION_DAYS   = 7;
 const EDITOR_CSRF_COOKIE    = 'ed_csrf';
 
 /**
+ * Wire name for an auth cookie. On HTTPS (exactly when _cookie_params sets
+ * Secure) the name carries the `__Host-` prefix, which browsers only accept
+ * with Secure + Path=/ + no Domain — so a sibling `*.example.org` site (same
+ * *site* as levels.example.org, so SameSite=Strict doesn't help) can no
+ * longer plant or overwrite the session / CSRF cookie with a
+ * Domain=.example.org cookie. That closed login-fixation and double-submit-CSRF bypass via a
+ * compromised sibling (hardening review 2026-11-27). Plain-HTTP dev/test
+ * hosts keep the bare name, since browsers (and curl) reject `__Host-`
+ * cookies without Secure.
+ */
+function _auth_cookie_name(string $base): string
+{
+    return ($_SERVER['HTTPS'] ?? '') !== '' ? '__Host-' . $base : $base;
+}
+
+/**
  * @return array{expires:int, path:string, secure:bool, httponly:bool, samesite:'Strict'}
  */
 function _cookie_params(int $lifetime_seconds): array
@@ -101,14 +118,14 @@ function set_editor_session(int $editor_id): string
     $db->prepare('UPDATE editor SET last_login_at = datetime(\'now\') WHERE id = ?')
         ->execute([$editor_id]);
 
-    setcookie(EDITOR_SESSION_COOKIE, $tok, _cookie_params(EDITOR_SESSION_DAYS * 86400));
-    $_COOKIE[EDITOR_SESSION_COOKIE] = $tok;
+    setcookie(_auth_cookie_name(EDITOR_SESSION_COOKIE), $tok, _cookie_params(EDITOR_SESSION_DAYS * 86400));
+    $_COOKIE[_auth_cookie_name(EDITOR_SESSION_COOKIE)] = $tok;
 
     // Rotate the CSRF token on privilege escalation: pre-auth cookie never
     // carries into the post-auth session, closing the classic fixation vector.
     $new_csrf = generate_token();
-    setcookie(EDITOR_CSRF_COOKIE, $new_csrf, _cookie_params(0));
-    $_COOKIE[EDITOR_CSRF_COOKIE] = $new_csrf;
+    setcookie(_auth_cookie_name(EDITOR_CSRF_COOKIE), $new_csrf, _cookie_params(0));
+    $_COOKIE[_auth_cookie_name(EDITOR_CSRF_COOKIE)] = $new_csrf;
 
     return $tok;
 }
@@ -120,15 +137,15 @@ function set_editor_session(int $editor_id): string
  */
 function clear_editor_session(?PDO $db_override = null): void
 {
-    $tok = $_COOKIE[EDITOR_SESSION_COOKIE] ?? '';
+    $tok = $_COOKIE[_auth_cookie_name(EDITOR_SESSION_COOKIE)] ?? '';
     if ($tok !== '') {
         $hash = hash_token($tok);
         ($db_override ?? get_db())->prepare(
             'UPDATE editor_session SET revoked_at = datetime(\'now\') WHERE token_hash = ?'
         )->execute([$hash]);
     }
-    setcookie(EDITOR_SESSION_COOKIE, '', _cookie_params(-3600));
-    unset($_COOKIE[EDITOR_SESSION_COOKIE]);
+    setcookie(_auth_cookie_name(EDITOR_SESSION_COOKIE), '', _cookie_params(-3600));
+    unset($_COOKIE[_auth_cookie_name(EDITOR_SESSION_COOKIE)]);
 }
 
 /**
@@ -160,7 +177,7 @@ function current_editor(?PDO $db_override = null): ?array
         return $editor;
     }
 
-    $tok = (string)($_COOKIE[EDITOR_SESSION_COOKIE] ?? '');
+    $tok = (string)($_COOKIE[_auth_cookie_name(EDITOR_SESSION_COOKIE)] ?? '');
     if ($tok === '' || !ctype_xdigit($tok) || strlen($tok) !== 64) {
         if ($db_override === null) {
             $cached = true;
@@ -253,11 +270,11 @@ function require_maintainer(): array
 
 function csrf_token(): string
 {
-    $tok = (string)($_COOKIE[EDITOR_CSRF_COOKIE] ?? '');
+    $tok = (string)($_COOKIE[_auth_cookie_name(EDITOR_CSRF_COOKIE)] ?? '');
     if ($tok === '' || !ctype_xdigit($tok) || strlen($tok) !== 64) {
         $tok = generate_token();
-        setcookie(EDITOR_CSRF_COOKIE, $tok, _cookie_params(0));
-        $_COOKIE[EDITOR_CSRF_COOKIE] = $tok;
+        setcookie(_auth_cookie_name(EDITOR_CSRF_COOKIE), $tok, _cookie_params(0));
+        $_COOKIE[_auth_cookie_name(EDITOR_CSRF_COOKIE)] = $tok;
     }
     return $tok;
 }
@@ -265,7 +282,7 @@ function csrf_token(): string
 function require_csrf(): void
 {
     $submitted = (string)($_POST['csrf_token'] ?? '');
-    $cookie    = (string)($_COOKIE[EDITOR_CSRF_COOKIE] ?? '');
+    $cookie    = (string)($_COOKIE[_auth_cookie_name(EDITOR_CSRF_COOKIE)] ?? '');
     if ($submitted === '' || $cookie === '' || !hash_equals($cookie, $submitted)) {
         http_terminate(403, 'Invalid CSRF token');
     }

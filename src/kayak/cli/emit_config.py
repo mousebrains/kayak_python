@@ -40,7 +40,10 @@ DEFAULT_OUTPUT_PATH = "/etc/kayak/runtime-config.json"
 DEFAULT_MODE = 0o640
 """File mode bits applied after the atomic rename."""
 
-DEFAULT_GROUP = "www-data"
+# Group that may read the runtime config: the PHP-FPM pool user. Since the
+# 2026-11-27 hardening PHP runs as `kayak-web` (nginx stays www-data and no
+# longer needs the config); fall back to www-data on hosts not yet migrated.
+WEB_GROUPS = ("kayak-web", "www-data")
 """POSIX group that owns the file when running as root."""
 
 
@@ -162,7 +165,7 @@ def _atomic_write(path: Path, content: str, mode: int = DEFAULT_MODE) -> None:
     The ``.tmp`` file lives in the SAME directory as the target so
     ``os.rename`` is atomic — rename across filesystems is NOT atomic
     and would leave a half-written file readable on failure. ``chown
-    root:www-data`` runs only when the process is root (production
+    root:<web group>`` runs only when the process is root (production
     deploy via ``sudo -n``); in dev/test the file ends up caller-owned.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -170,12 +173,14 @@ def _atomic_write(path: Path, content: str, mode: int = DEFAULT_MODE) -> None:
     tmp.write_text(content, encoding="utf-8")
     os.chmod(tmp, mode)
     if os.geteuid() == 0:
-        try:
-            gid = grp.getgrnam(DEFAULT_GROUP).gr_gid
+        for group in WEB_GROUPS:
+            try:
+                gid = grp.getgrnam(group).gr_gid
+            except KeyError:
+                continue
             os.chown(tmp, 0, gid)
-        except KeyError:
-            # ``www-data`` not present (custom host); leave default ownership.
-            pass
+            break
+        # Neither group present (custom host): leave default ownership.
     os.replace(tmp, path)
 
 

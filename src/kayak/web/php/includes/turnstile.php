@@ -4,8 +4,12 @@ declare(strict_types=1);
  * Cloudflare Turnstile verification helper.
  *
  * Enabled only when TURNSTILE_SITE_KEY and TURNSTILE_SECRET are both set.
- * When disabled, turnstile_verify() returns true — useful for dev and for
- * pre-rollout before keys are obtained.
+ * When the keys are missing, turnstile_verify() FAILS CLOSED (returns
+ * false) unless the config explicitly sets `turnstile_optional: true`
+ * (dev / pre-rollout only). Missing keys used to mean "pass", which
+ * silently disabled the captcha in production on 2026-06-03 when the
+ * secrets.env merge dropped them; a config mistake must now lock the
+ * forms instead of opening them.
  *
  * Both keys resolve via Config — the JSON snapshot ONLY (T3.3 Phase 4
  * removed the getenv fallback; the FPM-pool env[TURNSTILE_*] re-export
@@ -26,6 +30,52 @@ function turnstile_enabled(): bool {
     return turnstile_site_key() !== '' && turnstile_secret() !== '';
 }
 
+/**
+ * Explicit opt-out for dev hosts without Turnstile keys. Never set in
+ * production: with it off (the default), missing keys reject every
+ * captcha-gated submission rather than accepting it.
+ */
+function turnstile_optional(): bool { return Config::bool('turnstile_optional', false); }
+
+/**
+ * Hostname the siteverify response must report: the host of the
+ * canonical Config site_url. '' when site_url is unset/unparseable, in
+ * which case the hostname check is skipped (logged).
+ */
+function turnstile_expected_hostname(): string {
+    $host = parse_url(Config::str('site_url'), PHP_URL_HOST);
+    return is_string($host) ? strtolower($host) : '';
+}
+
+/**
+ * Judge a decoded siteverify response. Pure (no network) so it is unit
+ * testable. Requires success=true AND, when an expected hostname is
+ * known, a matching `hostname` field — a token solved on some other
+ * site that embeds our public site key must not be accepted here.
+ *
+ * @param array<mixed> $data
+ */
+function turnstile_check_result(array $data, string $expected_host): bool {
+    if (!(bool)($data['success'] ?? false)) {
+        $codes = $data['error-codes'] ?? [];
+        error_log('turnstile_verify: success=false error-codes='
+                  . (is_array($codes) ? implode(',', $codes) : (string)$codes)
+                  . ' hostname=' . (is_string($data['hostname'] ?? null) ? $data['hostname'] : '(none)'));
+        return false;
+    }
+    if ($expected_host === '') {
+        error_log('turnstile_verify: site_url has no host; hostname check skipped');
+        return true;
+    }
+    $got = is_string($data['hostname'] ?? null) ? strtolower($data['hostname']) : '';
+    if (!hash_equals($expected_host, $got)) {
+        error_log('turnstile_verify: hostname mismatch expected=' . $expected_host
+                  . ' got=' . ($got === '' ? '(none)' : $got));
+        return false;
+    }
+    return true;
+}
+
 /** Emit the <script> tag for the Turnstile client library. */
 function turnstile_script_tag(): string {
     if (!turnstile_enabled()) return '';
@@ -42,12 +92,18 @@ function turnstile_widget(): string {
 /**
  * Verify a Turnstile response against the siteverify endpoint.
  *
- * Returns true if disabled or verification succeeds, false otherwise.
+ * Returns true if verification succeeds (or keys are missing AND
+ * turnstile_optional is set), false otherwise — including when keys are
+ * missing without the opt-out (fail closed).
  * On every failure path, logs a detail line via error_log() so the
  * operator can see the upstream error-codes in the PHP-FPM log.
  */
 function turnstile_verify(string $response, string $remote_ip): bool {
-    if (!turnstile_enabled()) return true;
+    if (!turnstile_enabled()) {
+        if (turnstile_optional()) return true;
+        error_log('turnstile_verify: site key/secret missing and turnstile_optional is off; rejecting (fail closed)');
+        return false;
+    }
     if ($response === '') {
         error_log('turnstile_verify: empty cf-turnstile-response from client');
         return false;
@@ -101,11 +157,5 @@ function turnstile_verify(string $response, string $remote_ip): bool {
         error_log('turnstile_verify: non-JSON response: ' . substr((string)$body, 0, 300));
         return false;
     }
-    if ((bool)($data['success'] ?? false)) return true;
-
-    $codes = $data['error-codes'] ?? [];
-    error_log('turnstile_verify: success=false error-codes='
-              . (is_array($codes) ? implode(',', $codes) : (string)$codes)
-              . ' hostname=' . ($data['hostname'] ?? '(none)'));
-    return false;
+    return turnstile_check_result($data, turnstile_expected_hostname());
 }

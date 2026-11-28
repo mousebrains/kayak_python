@@ -184,6 +184,41 @@ final class GaugePlotsFunctionalTest extends FunctionalTestCase
         $this->assertSame('2026-03-10 23:59:59', $until);
     }
 
+    public function test_resolve_window_explicit_dates_leave_form_start_alone(): void
+    {
+        [, , , , $form_start] = gp_resolve_window(
+            $this->pdo(), self::$flowOnlyGauge, '2026-03-01', '2026-03-10',
+        );
+        $this->assertSame('2026-03-01', $form_start);
+    }
+
+    public function test_resolve_window_clamps_wide_range(): void
+    {
+        // Hardening review 2026-11-27: start=2000-01-01 used to load the
+        // whole history. The window is capped at GP_MAX_WINDOW_DAYS ending
+        // at end_date, and the form is told the clamped start.
+        [, $since, $until, $is_default, $form_start] = gp_resolve_window(
+            $this->pdo(), self::$flowOnlyGauge, '2000-01-01', '2026-03-10',
+        );
+        $this->assertFalse($is_default);
+        $this->assertSame('2026-03-10 23:59:59', $until);
+        $this->assertIsString($until);
+        $span = strtotime($until) - strtotime($since);
+        $this->assertLessThanOrEqual(GP_MAX_WINDOW_DAYS * 86400, $span);
+        $this->assertGreaterThan((GP_MAX_WINDOW_DAYS - 1) * 86400, $span);
+        $this->assertStringEndsWith(' 00:00:00', $since);
+        $this->assertSame(substr($since, 0, 10), $form_start);
+    }
+
+    public function test_resolve_window_exact_max_range_not_clamped(): void
+    {
+        $end   = '2026-03-10';
+        $start = gmdate('Y-m-d', (int)strtotime($end . ' 00:00:00') - (GP_MAX_WINDOW_DAYS - 1) * 86400);
+        [, $since, , , $form_start] = gp_resolve_window($this->pdo(), self::$flowOnlyGauge, $start, $end);
+        $this->assertSame($start . ' 00:00:00', $since);
+        $this->assertSame($start, $form_start);
+    }
+
     public function test_resolve_window_empty_string_dates_are_default(): void
     {
         // Empty-string start/end should be treated as "not provided".

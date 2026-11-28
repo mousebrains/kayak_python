@@ -91,10 +91,13 @@ including children under 13.</p>
 </ul>
 <p>Cookies and short-lived data we retain on a schedule:</p>
 <ul>
-  <li>Login session cookie (<code>ed_sess</code>): 7 days. The corresponding server-side
+  <li>Login session cookie (<code>__Host-ed_sess</code>): 7 days. The corresponding server-side
       session record is deleted approximately 90 days after expiry.</li>
   <li>One-time login link tokens (<code>editor_magic_link</code>): 30-minute validity;
       records are deleted approximately 90 days after expiry.</li>
+  <li>Outgoing-email counter (<code>mail_send_log</code>): when the login or contact form
+      sends an email, we record the time and your IP address so we can cap the total volume
+      of email the site sends; records are deleted after 7 days.</li>
   <li>Audit trail of edits made to site content: retained indefinitely; identity link
       is broken when you request account deletion (see above).</li>
 </ul>

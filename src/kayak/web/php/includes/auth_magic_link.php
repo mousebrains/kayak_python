@@ -206,9 +206,18 @@ function consume_magic_link(string $tok): ?array
             return null;
         }
 
-        $db->prepare(
-            "UPDATE editor_magic_link SET used_at = datetime('now') WHERE id = ?"
-        )->execute([$row['id']]);
+        // `AND used_at IS NULL` + rowCount: single use must not rest only on
+        // SQLite's snapshot isolation (a concurrent consume of the same token
+        // would otherwise both "succeed"). Hardening review 2026-11-27.
+        $upd = $db->prepare(
+            "UPDATE editor_magic_link SET used_at = datetime('now')
+             WHERE id = ? AND used_at IS NULL"
+        );
+        $upd->execute([$row['id']]);
+        if ($upd->rowCount() !== 1) {
+            $db->rollBack();
+            return null;
+        }
         $db->commit();
         return ['editor_id' => (int)$row['editor_id'], 'next_url' => $row['next_url']];
     } catch (Throwable $e) {
@@ -220,17 +229,20 @@ function consume_magic_link(string $tok): ?array
 /**
  * Validate a post-login redirect target. Only allow same-origin paths.
  *
- * Rejects:
- *   - protocol-relative `//host` (browsers send the user off-site)
- *   - `/\host` — per the WHATWG URL spec, browsers normalize `\` to `/`
- *     in special-scheme URLs, so a leading `/\` becomes `//`.
+ * Must start with exactly one `/`, and may contain NO control character,
+ * space, DEL or backslash anywhere. "Anywhere" matters: per the WHATWG URL
+ * spec browsers strip TAB/LF/CR from the whole URL and read `\` as `/` in
+ * http(s) URLs, so `/<TAB>/evil.example` and `/\evil.example` both become
+ * `//evil.example`, i.e. off-site. (Hardening review 2026-11-27: the old
+ * check inspected only the second character, so login.php?next=/%09/evil…
+ * sent a signed-in editor straight off-site.)
  */
 function safe_next_url(?string $next): string
 {
-    if ($next === null || $next === '') {
+    if ($next === null || $next === '' || strlen($next) > 2048) {
         return '/';
     }
-    if (preg_match('#^/[^/\\\\]#', $next) !== 1) {
+    if (preg_match('#^/(?![/\\\\])[^\x00-\x20\x7f\\\\]*$#', $next) !== 1) {
         return '/';
     }
     return $next;

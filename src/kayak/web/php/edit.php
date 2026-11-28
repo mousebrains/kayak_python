@@ -103,7 +103,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // separate flow that this form doesn't offer yet).
     $changes = [];
     foreach ($editable_fields as $field) {
-        if (!isset($_POST[$field])) continue;
+        // Non-string (e.g. field[]=x array) input is ignored rather than
+        // reaching trim() and throwing a TypeError (500).
+        if (!isset($_POST[$field]) || !is_string($_POST[$field])) continue;
         $val = trim($_POST[$field]);
         if ($val === '') continue;
 

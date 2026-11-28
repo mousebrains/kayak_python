@@ -121,12 +121,6 @@ parameters:
 			path: src/kayak/web/php/edit.php
 
 		-
-			message: '#^Parameter \#1 \$string of function trim expects string, mixed given\.$#'
-			identifier: argument.type
-			count: 1
-			path: src/kayak/web/php/edit.php
-
-		-
 			message: '#^Part \$name \(mixed\) of encapsed string cannot be cast to string\.$#'
 			identifier: encapsedStringPart.nonString
 			count: 1
@@ -395,12 +389,6 @@ parameters:
 			identifier: cast.double
 			count: 2
 			path: src/kayak/web/php/includes/svg_plot_rating.php
-
-		-
-			message: '#^Binary operation "\." between non\-falsy\-string and mixed results in an error\.$#'
-			identifier: binaryOp.invalid
-			count: 1
-			path: src/kayak/web/php/includes/turnstile.php
 
 		-
 			message: '#^Cannot cast mixed to string\.$#'

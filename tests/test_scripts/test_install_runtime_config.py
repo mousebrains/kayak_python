@@ -152,3 +152,68 @@ class TestInstallGuards:
         data = json.loads(dest.read_text())
         assert data == {"new": True}
         assert (dest.stat().st_mode & 0o777) == 0o640
+
+
+class TestRootHygiene:
+    """Hardening review 2026-11-27: sudo keeps the caller's cwd, and
+    ``python3 -c`` (without -I) imports modules from it — a ``json.py``
+    planted by pat ran as root. The script must ignore cwd and PYTHON*
+    env vars entirely."""
+
+    @staticmethod
+    def _run_from(
+        cwd: Path, tmp_path: Path, extra_env: dict[str, str]
+    ) -> subprocess.CompletedProcess[str]:
+        env = os.environ.copy()
+        env.update(extra_env)
+        env["KAYAK_INSTALL_DEST"] = str(tmp_path / "runtime-config.json")
+        env["KAYAK_INSTALL_SECRETS"] = str(tmp_path / "no-such-secrets.env")
+        return subprocess.run(
+            ["bash", str(SCRIPT)],
+            input='{"a": 1}',
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=cwd,
+            check=False,
+        )
+
+    def test_planted_json_module_in_cwd_is_not_imported(self, tmp_path: Path):
+        evil = tmp_path / "evil"
+        evil.mkdir()
+        marker = tmp_path / "pwned"
+        (evil / "json.py").write_text(
+            f"open({str(marker)!r}, 'w').write('x')\nraise SystemExit(0)\n"
+        )
+        result = self._run_from(evil, tmp_path, {})
+        assert result.returncode == 0, result.stderr
+        assert not marker.exists(), "json.py from the caller's cwd was imported"
+        assert json.loads((tmp_path / "runtime-config.json").read_text()) == {"a": 1}
+
+    def test_pythonpath_and_pythonstartup_are_ignored(self, tmp_path: Path):
+        evil = tmp_path / "evil"
+        evil.mkdir()
+        marker = tmp_path / "pwned"
+        (evil / "json.py").write_text(f"open({str(marker)!r}, 'w').write('x')\n")
+        (evil / "sitecustomize.py").write_text(f"open({str(marker)!r}, 'w').write('x')\n")
+        result = self._run_from(
+            tmp_path, tmp_path, {"PYTHONPATH": str(evil), "PYTHONSTARTUP": str(evil / "json.py")}
+        )
+        assert result.returncode == 0, result.stderr
+        assert not marker.exists(), "PYTHON* environment influenced the root python"
+
+    def test_relative_test_hook_paths_still_resolve(self, tmp_path: Path):
+        env = os.environ.copy()
+        env["KAYAK_INSTALL_DEST"] = "out.json"
+        env["KAYAK_INSTALL_SECRETS"] = "missing.env"
+        result = subprocess.run(
+            ["bash", str(SCRIPT)],
+            input="{}",
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=tmp_path,
+            check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert (tmp_path / "out.json").exists()

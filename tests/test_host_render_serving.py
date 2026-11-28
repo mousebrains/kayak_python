@@ -76,14 +76,16 @@ class TestRenderFpmOpenBasedir:
         assert out == (
             "php_admin_value[open_basedir] = "
             "/var/cache/kayak/docroot:/home/pat/var:/home/pat/DB:/home/pat/logs:"
-            "/etc/kayak/runtime-config.json\n"
+            "/etc/kayak/runtime-config.json:/opt/kayak/releases\n"
         )
 
-    def test_no_release_path_after_the_3_docroot_move(self) -> None:
-        # The docroot is no longer inside the release, and build copies a
-        # self-contained PHP tree into it, so PHP never reads /opt/kayak/* —
-        # the pre-#3 open_basedir's release entry is gone.
-        assert "/opt/kayak" not in render_fpm_open_basedir(_cutover())
+    def test_release_tree_listed_for_executed_php(self) -> None:
+        # Hardening 2026-11-27: PHP code executes from the immutable release
+        # ({release_root}/current/php -> releases/<id>/php), not the docroot;
+        # open_basedir checks resolved paths, so the entry is .../releases.
+        out = render_fpm_open_basedir(HostConfig(release_root="/srv/rel"))
+        assert out.rstrip("\n").endswith(":/srv/rel/releases")
+        assert ":/srv/rel/current" not in out
 
     def test_default_keeps_the_live_docroot_sandbox(self) -> None:
         out = render_fpm_open_basedir(HostConfig())

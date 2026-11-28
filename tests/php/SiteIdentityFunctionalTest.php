@@ -95,6 +95,27 @@ final class SiteIdentityFunctionalTest extends FunctionalTestCase
         $this->assertStringNotContainsString('Evil" onmouseover', $html);  // no raw break-out
     }
 
+    public function testHeaderEscapesHostInOgImage(): void
+    {
+        // Hardening review 2026-11-27: og:image interpolated the raw Host
+        // header into an attribute. nginx routes by server_name but passes a
+        // port suffix through, so a crafted Host must not break out.
+        Config::install_for_tests(['editor_feature' => false]);
+        $saved = $_SERVER['HTTP_HOST'] ?? null;
+        $_SERVER['HTTP_HOST'] = 'levels.wkcc.org:"><x';
+        try {
+            $html = $this->renderHeader();
+        } finally {
+            if ($saved === null) {
+                unset($_SERVER['HTTP_HOST']);
+            } else {
+                $_SERVER['HTTP_HOST'] = $saved;
+            }
+        }
+        $this->assertStringContainsString('levels.wkcc.org:&quot;&gt;&lt;x/static/og-image.png"', $html);
+        $this->assertStringNotContainsString('"><x', $html);
+    }
+
     public function testHeaderRendersStackedNavTitle(): void
     {
         // nav_title (1–2 lines) renders <br>-stacked in the h1, the same

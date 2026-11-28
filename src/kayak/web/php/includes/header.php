@@ -159,6 +159,9 @@ function include_header(
     $host   = (string)($_SERVER['HTTP_HOST'] ?? 'example.com');
     $path   = strtok((string)($_SERVER['REQUEST_URI'] ?? '/'), '?');
     $url    = htmlspecialchars($scheme . '://' . $host . $path);
+    // Host is client-supplied: escape it for the attribute (nginx only routes
+    // known server_names, but the port part reaches PHP unvalidated).
+    $og_image = htmlspecialchars($scheme . '://' . $host . '/static/og-image.png');
     // Dataset site identity (S3a), with generic engine defaults as fallbacks.
     // Escaped for HTML text + double-quoted attribute contexts even though
     // SiteConfig already validated them.
@@ -187,7 +190,7 @@ function include_header(
 <meta property="og:title" content="$esc_title">
 <meta property="og:description" content="$esc_desc">
 <meta property="og:url" content="$url">
-<meta property="og:image" content="$scheme://$host/static/og-image.png">
+<meta property="og:image" content="$og_image">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">

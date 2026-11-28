@@ -223,6 +223,11 @@ class KayakConfig(BaseSettings):
     editor_session_ttl_days: int = 7
     turnstile_site_key: str | None = None
     turnstile_secret: SecretStr | None = None
+    # Dev-only opt-out. PHP's turnstile_verify() fails CLOSED when the
+    # keys above are missing; setting this true restores the old
+    # "no keys = pass" behaviour for hosts without Turnstile. Never set
+    # in production (that fail-open is what disabled captcha 2026-06-03).
+    turnstile_optional: bool = False
 
     # Editor → kayak_data PR bridge worker (Tier 4 of docs/PLAN_editor_pr_bridge.md).
     # Python-only and runs as the privileged CLI worker — deliberately NOT in

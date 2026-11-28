@@ -376,11 +376,11 @@ function _render_description_date_form_and_plots(
     ?string $end_date,
     array|false $class_range,
 ): void {
-    [$latest_ts, $since, $until, $is_default_view] =
+    [$latest_ts, $since, $until, $is_default_view, $form_start] =
         gp_resolve_window($db, $gauge['id'], $start_date, $end_date);
     gp_render_date_form(
         $id,
-        $start_date,
+        $form_start,
         $end_date,
         $latest_ts,
         [['label' => 'Data inspector', 'url' => pubhash_url('data', $id)]]

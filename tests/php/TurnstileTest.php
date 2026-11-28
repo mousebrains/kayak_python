@@ -188,13 +188,96 @@ final class TurnstileTest extends TestCase
     // turnstile_verify — branches reachable without network
     // -----------------------------------------------------------------
 
-    public function testVerifyReturnsTrueWhenDisabled(): void
+    public function testVerifyFailsClosedWhenKeysMissing(): void
     {
-        // No keys → verification is a no-op pass (dev / pre-rollout).
+        // No keys and no explicit opt-out → reject. A config mistake
+        // (the 2026-06-03 secrets.env merge bug) must lock the forms,
+        // not silently disable the captcha.
         $this->_install_fixture([]);
+        $this->assertFalse(turnstile_verify('any-token', '1.2.3.4'));
+        $this->assertFalse(turnstile_verify('', '1.2.3.4'));
+
+        // Half-configured is still "missing".
+        $this->_install_fixture(['turnstile_site_key' => 'only-site']);
+        $this->assertFalse(turnstile_verify('any-token', '1.2.3.4'));
+    }
+
+    public function testVerifyPassesWhenKeysMissingAndOptional(): void
+    {
+        // Dev / pre-rollout hosts opt out explicitly.
+        $this->_install_fixture(['turnstile_optional' => true]);
+        $this->assertTrue(turnstile_optional());
         $this->assertTrue(turnstile_verify('any-token', '1.2.3.4'));
-        // Even an empty token passes when the feature is off.
         $this->assertTrue(turnstile_verify('', '1.2.3.4'));
+    }
+
+    public function testOptionalDefaultsOff(): void
+    {
+        $this->_install_fixture([]);
+        $this->assertFalse(turnstile_optional());
+    }
+
+    public function testOptionalDoesNotBypassWhenEnabled(): void
+    {
+        // With keys present the opt-out is irrelevant: an empty token
+        // still fails before any network call.
+        $this->_install_fixture([
+            'turnstile_site_key' => 's', 'turnstile_secret' => 'k',
+            'turnstile_optional' => true,
+        ]);
+        $this->assertFalse(turnstile_verify('', '1.2.3.4'));
+    }
+
+    // -----------------------------------------------------------------
+    // turnstile_expected_hostname / turnstile_check_result (pure)
+    // -----------------------------------------------------------------
+
+    public function testExpectedHostnameFromSiteUrl(): void
+    {
+        $this->_install_fixture(['site_url' => 'https://Levels.WKCC.org/']);
+        $this->assertSame('levels.wkcc.org', turnstile_expected_hostname());
+
+        $this->_install_fixture([]);
+        $this->assertSame('', turnstile_expected_hostname());
+    }
+
+    public function testCheckResultAcceptsMatchingHostname(): void
+    {
+        $this->assertTrue(turnstile_check_result(
+            ['success' => true, 'hostname' => 'levels.wkcc.org'], 'levels.wkcc.org'
+        ));
+        // Case-insensitive.
+        $this->assertTrue(turnstile_check_result(
+            ['success' => true, 'hostname' => 'LEVELS.wkcc.org'], 'levels.wkcc.org'
+        ));
+    }
+
+    public function testCheckResultRejectsHostnameMismatch(): void
+    {
+        // Token solved on another site that embeds our public site key.
+        $this->assertFalse(turnstile_check_result(
+            ['success' => true, 'hostname' => 'evil.example'], 'levels.wkcc.org'
+        ));
+        $this->assertFalse(turnstile_check_result(
+            ['success' => true], 'levels.wkcc.org'
+        ));
+        $this->assertFalse(turnstile_check_result(
+            ['success' => true, 'hostname' => ['levels.wkcc.org']], 'levels.wkcc.org'
+        ));
+    }
+
+    public function testCheckResultRejectsFailure(): void
+    {
+        $this->assertFalse(turnstile_check_result(
+            ['success' => false, 'hostname' => 'levels.wkcc.org', 'error-codes' => ['invalid-input-response']],
+            'levels.wkcc.org'
+        ));
+        $this->assertFalse(turnstile_check_result([], 'levels.wkcc.org'));
+    }
+
+    public function testCheckResultSkipsHostnameWhenUnknown(): void
+    {
+        $this->assertTrue(turnstile_check_result(['success' => true], ''));
     }
 
     public function testVerifyReturnsFalseOnEmptyResponseWhenEnabled(): void

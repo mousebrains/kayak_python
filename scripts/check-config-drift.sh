@@ -43,6 +43,7 @@ conf/security-headers.conf	/etc/nginx/snippets/security-headers.conf
 conf/security-headers-turnstile.conf	/etc/nginx/snippets/security-headers-turnstile.conf
 conf/mime-extras.conf	/etc/nginx/conf.d/mime-extras.conf
 conf/snippets/levels-common.conf	/etc/nginx/snippets/levels-common.conf
+conf/snippets/kayak-php.conf	/etc/nginx/snippets/kayak-php.conf
 conf/sites/levels-mousebrains-com	/etc/nginx/sites-available/levels-mousebrains-com
 conf/sites/levels-test-wkcc-org	/etc/nginx/sites-available/levels-test-wkcc-org
 conf/sites/levels-wkcc-org	/etc/nginx/sites-available/levels-wkcc-org
@@ -52,6 +53,7 @@ deploy/kayak-log-format.conf	/etc/nginx/conf.d/kayak-log-format.conf
 deploy/ratelimit.conf	/etc/nginx/conf.d/ratelimit.conf
 # php-fpm
 deploy/kayak-fpm-pool.conf	/etc/php/8.4/fpm/pool.d/kayak.conf
+deploy/kayak-fpm-pool-user.conf	/etc/php/8.4/fpm/pool.d/zz-kayak-user.conf
 deploy/php-fpm-secrets-dropin.conf	/etc/systemd/system/php8.4-fpm.service.d/kayak-secrets.conf
 # fail2ban
 deploy/fail2ban/jail.local	/etc/fail2ban/jail.local
@@ -61,6 +63,7 @@ deploy/fail2ban/filter.d/nginx-default-block.conf	/etc/fail2ban/filter.d/nginx-d
 deploy/fail2ban/filter.d/nginx-edit-auth.conf	/etc/fail2ban/filter.d/nginx-edit-auth.conf
 deploy/fail2ban/filter.d/nginx-editor-auth.conf	/etc/fail2ban/filter.d/nginx-editor-auth.conf
 deploy/fail2ban/filter.d/nginx-malicious.conf	/etc/fail2ban/filter.d/nginx-malicious.conf
+deploy/fail2ban/filter.d/nginx-malicious-shared-egress.conf	/etc/fail2ban/filter.d/nginx-malicious-shared-egress.conf
 # logrotate + misc
 deploy/logrotate-kayak-csp	/etc/logrotate.d/kayak-csp
 deploy/nftables.conf	/etc/nftables.conf

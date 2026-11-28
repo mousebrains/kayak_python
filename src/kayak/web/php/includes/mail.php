@@ -121,9 +121,55 @@ function send_email(string $to, string $subject, string $body, array $extra_head
     return $ok;
 }
 
+/**
+ * Coarse, fixed-vocabulary description of a User-Agent ("Firefox on
+ * Windows"). The magic-link email goes to an address the REQUESTER types,
+ * so any requester-controlled text in it is a phishing vector: the raw UA
+ * used to be pasted in (hardening review 2026-11-27), letting anyone send
+ * "Browser: Your account is locked, call …" from the site's address. The
+ * output here is built only from the constant strings below.
+ */
+function mail_browser_label(?string $user_agent): string {
+    $ua = (string)$user_agent;
+    if ($ua === '') {
+        return 'Unknown browser';
+    }
+    $browser = 'Unknown browser';
+    foreach ([
+        // Order matters: Edge/Opera/Samsung UAs also contain "Chrome",
+        // Chrome UAs also contain "Safari".
+        '#\bEdg(?:e|A|iOS)?/#' => 'Edge',
+        '#\bOPR/|\bOpera\b#' => 'Opera',
+        '#\bSamsungBrowser/#'  => 'Samsung Internet',
+        '#\bFirefox/|\bFxiOS/#' => 'Firefox',
+        '#\bChrome/|\bCriOS/|\bChromium/#' => 'Chrome',
+        '#\bSafari/#'          => 'Safari',
+    ] as $re => $label) {
+        if (preg_match($re, $ua) === 1) {
+            $browser = $label;
+            break;
+        }
+    }
+    $os = '';
+    foreach ([
+        '#\b(?:iPhone|iPad|iPod)\b#' => 'iOS',
+        '#\bAndroid\b#'              => 'Android',
+        '#\bCrOS\b#'                 => 'ChromeOS',
+        '#\bWindows\b#'              => 'Windows',
+        '#\bMac OS X\b|\bMacintosh\b#' => 'macOS',
+        '#\bLinux\b#'                => 'Linux',
+    ] as $re => $label) {
+        if (preg_match($re, $ua) === 1) {
+            $os = $label;
+            break;
+        }
+    }
+    return $os === '' ? $browser : "$browser on $os";
+}
+
 /** Render the magic-link email body. */
 function render_magic_link_email(string $link, string $ip, ?string $user_agent): string {
-    $ua = $user_agent !== null && $user_agent !== '' ? substr($user_agent, 0, 200) : '(unknown browser)';
+    $ua = mail_browser_label($user_agent);
     $site_name = mail_site_name();
     $site_url = mail_site_url();
     return <<<TXT

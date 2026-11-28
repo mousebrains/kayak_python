@@ -878,6 +878,18 @@ def test_deploy_php_root_style_css_default_brand(tmp_path):
     assert "--c-primary: #1b5591;" in css
 
 
+def test_deploy_php_excludes_cli_only_tools(tmp_path):
+    # Hardening review 2026-11-27: show-config.php is a CLI tool; it must not
+    # reach the served docroot, and a stale copy from an older build is removed.
+    output = tmp_path / "out"
+    output.mkdir()
+    (output / "show-config.php").write_text("<?php // stale")
+    build_mod._deploy_php_files(output)
+    assert not (output / "show-config.php").exists()
+    assert (output / "login.php").exists()
+    assert {"show-config.php"} == build_mod.CLI_ONLY_PHP
+
+
 def test_deploy_php_root_style_css_custom_brand(monkeypatch, tmp_path):
     # A custom brand must reach the root /style.css too (the #158 review Medium —
     # it was copied verbatim, leaving fallback/regression pages engine-blue).
@@ -989,3 +1001,23 @@ def test_build_site_config_is_stable(monkeypatch, tmp_path) -> None:
 
     assert a == b
     assert a.endswith("\n")
+
+
+def test_docroot_reader_acl_only_lists_present_accounts(monkeypatch):
+    # Hardening 2026-11-27: kayak-web is added only where it exists, so a
+    # build on a host without it doesn't fail setfacl (check=True).
+    import pwd
+
+    present = {"www-data"}
+
+    def fake_getpwnam(name):
+        if name in present:
+            return object()
+        raise KeyError(name)
+
+    monkeypatch.setattr(pwd, "getpwnam", fake_getpwnam)
+    assert build_mod._docroot_reader_acl() == "u:www-data:rX"
+    present.add("kayak-web")
+    assert build_mod._docroot_reader_acl() == "u:www-data:rX,u:kayak-web:rX"
+    present.clear()
+    assert build_mod._docroot_reader_acl() == ""

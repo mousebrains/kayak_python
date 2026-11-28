@@ -11,7 +11,7 @@
 #                         config to stdout; reads pat's ~/.config, writes nothing.
 #   root (this wrapper):  reads that JSON from stdin, checks it parses, MERGES
 #                         the root-only /etc/kayak/secrets.env values in, and
-#                         atomically installs it (0640 root:www-data).
+#                         atomically installs it (0640 root:kayak-web).
 #
 # So a compromised pat can't substitute code to run as root: the grant invokes
 # THIS fixed, root-owned script, not the pat-writable /home/pat/.venv/bin/levels
@@ -42,12 +42,29 @@
 #
 set -euo pipefail
 
+# Run-as-root hygiene (hardening review 2026-11-27). sudo keeps the
+# CALLER's working directory, and `python3 -c` puts the cwd at the front
+# of sys.path — so a pat-written ./json.py was imported (as root) by the
+# `import json` below: a password-less pat->root escalation, demonstrated
+# unprivileged. Defences, each sufficient on its own for that bug:
+#   - python runs with -I (isolated: no cwd/script dir on sys.path, no
+#     PYTHON* env vars, no user site-packages);
+#   - the script cd's to / before running anything;
+#   - PATH is pinned and python3 is called by absolute path.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+
 DEST="/etc/kayak/runtime-config.json"
 SECRETS="/etc/kayak/secrets.env"
 if [ "$(id -u)" -ne 0 ]; then
     DEST="${KAYAK_INSTALL_DEST:-$DEST}"
     SECRETS="${KAYAK_INSTALL_SECRETS:-$SECRETS}"
+    # Test hooks may be relative; anchor them before leaving the cwd.
+    case "$DEST" in /*) ;; *) DEST="$PWD/$DEST" ;; esac
+    case "$SECRETS" in /*) ;; *) SECRETS="$PWD/$SECRETS" ;; esac
 fi
+
+cd /
 
 tmp="$(mktemp "$(dirname "$DEST")/.runtime-config.XXXXXX")"
 trap 'rm -f "$tmp"' EXIT
@@ -59,7 +76,7 @@ cat > "$tmp"                                          # the piped JSON (pat's st
 # stdin already consumed by `cat` above. Single quotes are deliberate —
 # nothing in the python text is meant to shell-expand.
 # shellcheck disable=SC2016
-python3 -c '
+/usr/bin/python3 -I -c '
 import json, sys
 from pathlib import Path
 
@@ -93,7 +110,14 @@ with open(tmp, "w") as fh:
 ' "$tmp" "$SECRETS"
 
 if [ "$(id -u)" -eq 0 ]; then
-    chown root:www-data "$tmp"
+    # Readable by the PHP-FPM pool user: kayak-web since the 2026-11-27
+    # hardening (nginx stays www-data and no longer needs this file);
+    # www-data on hosts not yet migrated.
+    if getent group kayak-web >/dev/null; then
+        chown root:kayak-web "$tmp"
+    else
+        chown root:www-data "$tmp"
+    fi
 fi
 chmod 0640 "$tmp"
 mv -f "$tmp" "$DEST"                                  # atomic, same-filesystem rename

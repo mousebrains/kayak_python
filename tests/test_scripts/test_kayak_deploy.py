@@ -239,6 +239,10 @@ def test_stage_only_builds_verified_release(tmp_path: Path, engine_repo, dataset
     assert (release_dir / "dataset/dataset.yaml").is_file()
     assert (release_dir / "runtime-config.json").is_file()
     assert (release_dir / manifest["wheel"]).is_file()
+    # The executed PHP layer lives in the release (hardening 2026-11-27).
+    assert (release_dir / "php/login.php").is_file()
+    assert (release_dir / "php/includes/auth.php").is_file()
+    assert (release_dir / "php/_internal/index.php").is_file()
 
     # No 'current' symlink: stage-only must not activate.
     assert not (root / "current").exists()

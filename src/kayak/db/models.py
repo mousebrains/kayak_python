@@ -805,6 +805,24 @@ class EditorMagicLink(Base):
     __table_args__ = (Index("ix_editor_magic_link_editor_id", "editor_id"),)
 
 
+class MailSendLog(Base):
+    """One row per anonymous-triggered outbound email (login magic link,
+    contact form). PHP's includes/mail_quota.php counts these to enforce
+    global hourly/daily caps so a flood can't exhaust the Gmail relay's
+    sending quota (hardening review 2026-11-27). Purged after 7 days by
+    ``levels editor-retention``.
+    """
+
+    __tablename__ = "mail_send_log"
+
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    ip: Mapped[str | None] = mapped_column(String(45))
+    created_at: Mapped[datetime] = mapped_column(nullable=False, server_default=func.now())
+
+    __table_args__ = (Index("ix_mail_send_log_kind_created_at", "kind", "created_at"),)
+
+
 # ---------------------------------------------------------------------------
 # change_request (polymorphic proposal queue)
 # ---------------------------------------------------------------------------

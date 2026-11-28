@@ -24,7 +24,9 @@ $type   = filter_input(INPUT_GET, 'type', FILTER_SANITIZE_SPECIAL_CHARS);
 $type   = is_string($type) && $type !== '' ? $type : 'flow';
 $days   = filter_input(INPUT_GET, 'days', FILTER_VALIDATE_INT);
 $days   = is_int($days) && $days !== 0 ? $days : 60;
-$days   = min($days, 365);
+// Both bounds: a huge negative value used to overflow time() - $days * 86400
+// to float and throw a TypeError in date() under strict_types (500 + log noise).
+$days   = max(1, min($days, 365));
 $points = filter_input(INPUT_GET, 'points', FILTER_VALIDATE_INT);
 $points = is_int($points) && $points !== 0 ? $points : 0;
 $format = filter_input(INPUT_GET, 'format', FILTER_SANITIZE_SPECIAL_CHARS);

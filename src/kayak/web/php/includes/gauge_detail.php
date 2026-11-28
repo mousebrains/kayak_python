@@ -465,9 +465,9 @@ function _render_gauge_date_form_and_plots(
     ?string $start_date,
     ?string $end_date,
 ): void {
-    [$latest_ts, $since, $until, $is_default_view] =
+    [$latest_ts, $since, $until, $is_default_view, $form_start] =
         gp_resolve_window($db, $gauge['id'], $start_date, $end_date);
-    gp_render_date_form($id, $start_date, $end_date, $latest_ts);
+    gp_render_date_form($id, $form_start, $end_date, $latest_ts);
     gp_render_plots($db, $gauge['id'], $gauge_display, $since, $until, $latest_ts, $is_default_view);
 }
 
