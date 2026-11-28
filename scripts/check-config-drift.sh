@@ -52,6 +52,7 @@ deploy/kayak-log-format.conf	/etc/nginx/conf.d/kayak-log-format.conf
 deploy/ratelimit.conf	/etc/nginx/conf.d/ratelimit.conf
 # php-fpm
 deploy/kayak-fpm-pool.conf	/etc/php/8.4/fpm/pool.d/kayak.conf
+deploy/kayak-fpm-pool-user.conf	/etc/php/8.4/fpm/pool.d/zz-kayak-user.conf
 deploy/php-fpm-secrets-dropin.conf	/etc/systemd/system/php8.4-fpm.service.d/kayak-secrets.conf
 # fail2ban
 deploy/fail2ban/jail.local	/etc/fail2ban/jail.local

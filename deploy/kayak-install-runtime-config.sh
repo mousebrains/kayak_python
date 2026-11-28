@@ -11,7 +11,7 @@
 #                         config to stdout; reads pat's ~/.config, writes nothing.
 #   root (this wrapper):  reads that JSON from stdin, checks it parses, MERGES
 #                         the root-only /etc/kayak/secrets.env values in, and
-#                         atomically installs it (0640 root:www-data).
+#                         atomically installs it (0640 root:kayak-web).
 #
 # So a compromised pat can't substitute code to run as root: the grant invokes
 # THIS fixed, root-owned script, not the pat-writable /home/pat/.venv/bin/levels
@@ -110,7 +110,14 @@ with open(tmp, "w") as fh:
 ' "$tmp" "$SECRETS"
 
 if [ "$(id -u)" -eq 0 ]; then
-    chown root:www-data "$tmp"
+    # Readable by the PHP-FPM pool user: kayak-web since the 2026-11-27
+    # hardening (nginx stays www-data and no longer needs this file);
+    # www-data on hosts not yet migrated.
+    if getent group kayak-web >/dev/null; then
+        chown root:kayak-web "$tmp"
+    else
+        chown root:www-data "$tmp"
+    fi
 fi
 chmod 0640 "$tmp"
 mv -f "$tmp" "$DEST"                                  # atomic, same-filesystem rename

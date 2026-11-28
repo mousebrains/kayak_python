@@ -701,27 +701,45 @@ def _emit_sitemap(
     _atomic_write(output_dir / "sitemap.xml", "\n".join(lines) + "\n")
 
 
-def _set_acls(directory: Path) -> None:
-    """Set POSIX ACLs so www-data can read the deployed directory.
+# Accounts that must read the served docroot: nginx (www-data) for static
+# files, and the PHP-FPM pool user (kayak-web, since the 2026-11-27
+# hardening) for the data files PHP reads. kayak-web is granted only if it
+# exists, so a build on a not-yet-migrated host doesn't fail on setfacl.
+DOCROOT_READERS = ("www-data", "kayak-web")
 
-    No-op on systems without setfacl (e.g. macOS dev workstations) — the
-    ACLs are a Linux-prod concern and macOS just isn't going to have a
-    www-data user anyway.
+
+def _docroot_reader_acl() -> str:
+    """``u:www-data:rX[,u:kayak-web:rX]`` for the readers present on this host."""
+    import pwd
+
+    present = []
+    for user in DOCROOT_READERS:
+        try:
+            pwd.getpwnam(user)
+        except KeyError:
+            continue
+        present.append(f"u:{user}:rX")
+    return ",".join(present)
+
+
+def _set_acls(directory: Path) -> None:
+    """Set POSIX ACLs so nginx and the PHP-FPM user can read the deployed directory.
+
+    No-op on systems without setfacl (e.g. macOS dev workstations) or
+    without any of the reader accounts — the ACLs are a Linux-prod concern.
     """
     import subprocess
 
     if shutil.which("setfacl") is None:
         logger.debug("setfacl not on PATH — skipping ACL apply on %s", directory)
         return
+    acl = _docroot_reader_acl()
+    if not acl:
+        logger.debug("no docroot reader accounts on this host — skipping ACL apply")
+        return
 
-    subprocess.run(
-        ["setfacl", "-R", "-m", "u:www-data:rX", str(directory)],
-        check=True,
-    )
-    subprocess.run(
-        ["setfacl", "-R", "-d", "-m", "u:www-data:rX", str(directory)],
-        check=True,
-    )
+    subprocess.run(["setfacl", "-R", "-m", acl, str(directory)], check=True)
+    subprocess.run(["setfacl", "-R", "-d", "-m", acl, str(directory)], check=True)
 
 
 def _deploy_staging_to_live(staging: Path, live: Path) -> set[Path]:

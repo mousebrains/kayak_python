@@ -267,6 +267,65 @@ and the consumer units' `OUTPUT_DIR`/`ReadWritePaths` all re-pointed to
 `$KAYAK_DOCROOT`); the deployer's activation gate refuses until
 `SERVING_CUTOVER=yes`, so the intended order is ACL-and-re-point *then* cutover.
 
+**Dedicated PHP-FPM user `kayak-web` (hardening review 2026-11-27).** PHP no
+longer runs as `www-data`. nginx stays `www-data` and keeps only what it needs:
+read the docroot and connect to the FPM socket. The DB, logs, status cache and
+`/home/pat` traverse grants move to `kayak-web`, so an nginx-level compromise no
+longer reaches the database. The pool user is set by
+`deploy/kayak-fpm-pool-user.conf`, installed as `pool.d/zz-kayak-user.conf` so it
+sorts after the package's `www.conf` (a dpkg conffile, left untouched) and its
+`user`/`group` win when php-fpm merges the `[www]` sections; see that file's
+header for why. Grants are explicit per file where a
+directory also holds unrelated content (the `.claude/` folders under `DB/` and
+`logs/` are NOT shared). Migration, in order (each step keeps the site up):
+
+```bash
+cd /home/pat/kayak
+# 1. account (no login, no home)
+sudo useradd --system --user-group --no-create-home --home-dir /nonexistent \
+     --shell /usr/sbin/nologin kayak-web
+
+# 2. grant kayak-web what PHP needs — ADD before removing www-data's grants
+sudo setfacl -m u:kayak-web:x /home/pat                       # traverse only
+sudo setfacl -m u:kayak-web:rwx /home/pat/DB                  # WAL sidecars are created here
+sudo setfacl -d -m u:kayak-web:rw /home/pat/DB                # ...and must be kayak-web-writable
+sudo setfacl -m u:kayak-web:rw /home/pat/DB/kayak.db
+sudo setfacl -R -m u:kayak-web:rX /home/pat/var               # status.html (+ default for new files)
+sudo setfacl -d -m u:kayak-web:rX /home/pat/var
+sudo setfacl -m u:kayak-web:rwx /home/pat/logs                # csp.log
+sudo setfacl -m u:kayak-web:rw /home/pat/logs/csp.log
+sudo setfacl -R -m u:kayak-web:rX /var/cache/kayak/docroot    # data files PHP reads
+sudo setfacl -R -d -m u:kayak-web:rX /var/cache/kayak/docroot
+sudo setfacl -m u:kayak-web:r /etc/kayak/runtime-config.json  # until the next emit-config
+                                                              # re-installs it root:kayak-web
+
+# 3. switch the pool user
+sudo install -m 0644 -o root -g root deploy/kayak-fpm-pool-user.conf \
+     /etc/php/8.4/fpm/pool.d/zz-kayak-user.conf
+sudo php-fpm8.4 -t && sudo systemctl restart php8.4-fpm
+ps -o user=,group=,cmd= -C php-fpm8.4                         # workers: kayak-web kayak-web
+
+# 4. logrotate now creates csp.log as kayak-web
+sudo install -m 0644 -o root -g root deploy/logrotate-kayak-csp /etc/logrotate.d/kayak-csp
+sudo chown kayak-web:adm /home/pat/logs/csp.log
+
+# 5. after verifying the site (pages, login, a CSP report, /_internal/):
+#    drop www-data's PHP-era grants. Keep its docroot ACL (nginx serves it).
+sudo setfacl -x u:www-data /home/pat
+sudo setfacl -x u:www-data /home/pat/DB /home/pat/DB/kayak.db
+sudo setfacl -d -x u:www-data /home/pat/DB
+sudo setfacl -R -x u:www-data /home/pat/var; sudo setfacl -d -x u:www-data /home/pat/var
+sudo setfacl -x u:www-data /home/pat/logs;   sudo setfacl -d -x u:www-data /home/pat/logs
+```
+
+Rollback (any time before step 5, or after it by re-adding the grants):
+`sudo rm /etc/php/8.4/fpm/pool.d/zz-kayak-user.conf && sudo systemctl restart php8.4-fpm`.
+
+New grants for a fresh host follow the same split: `www-data` only gets the
+docroot ACL above; everything else listed for `www-data` in this section goes
+to `kayak-web` instead. `levels build` adds `u:kayak-web:rX` to the docroot
+ACL automatically when the account exists.
+
 ## 5. SSL certificates
 
 Temporarily allow HTTP for the ACME challenge:
