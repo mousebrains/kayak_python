@@ -326,6 +326,54 @@ docroot ACL above; everything else listed for `www-data` in this section goes
 to `kayak-web` instead. `levels build` adds `u:kayak-web:rX` to the docroot
 ACL automatically when the account exists.
 
+**PHP executes from the release, not the docroot (hardening review
+2026-11-27).** The docroot is writable by the app user, and so by the hourly
+pipeline, which parses outside data feeds. PHP used to run from the copies
+there, so anything running as `pat` could change what the website executes.
+nginx now runs PHP from `/opt/kayak/current/php` (root-owned, immutable;
+`kayak-deploy.sh` stages it from the release's own wheel, and also fills it in
+for older releases before activating or rolling back to them). All PHP
+locations include `conf/snippets/kayak-php.conf`, which sets that root and
+passes the docroot as `DOCUMENT_ROOT`, the only place PHP reads data from. A
+`.php` that exists only in the docroot returns 404 and never runs. `levels
+build` still copies the PHP tree into the docroot (that is what `php -S` dev
+and test servers serve); production ignores those copies.
+
+The current release predates this, so give it a `php/` once. It is the same
+code the docroot holds today (byte-identical as of 2026-11-27), so the switch
+does not change behavior:
+
+```bash
+cd /home/pat/kayak
+# 0. preflight: PHP must find the DB via config, not a path relative to its code
+sudo grep -c '"database_path"' /etc/kayak/runtime-config.json      # expect 1
+
+# 1. php/ for the live release (new releases get it from kayak-deploy.sh)
+REL="$(readlink -f /opt/kayak/current)"
+SRC="$(ls -d "$REL"/venv/lib/python3*/site-packages/kayak/web/php)"
+sudo cp -R "$SRC" "$REL/php" && ls "$REL/php/login.php"
+
+# 2. let PHP read the release tree (open_basedir += /opt/kayak/releases)
+sudo install -m 0644 -o root -g root deploy/kayak-fpm-pool.conf /etc/php/8.4/fpm/pool.d/kayak.conf
+sudo php-fpm8.4 -t && sudo systemctl restart php8.4-fpm
+
+# 3. nginx: shared PHP snippet + the locations that include it
+sudo install -m 0644 -o root -g root conf/snippets/kayak-php.conf    /etc/nginx/snippets/kayak-php.conf
+sudo install -m 0644 -o root -g root conf/snippets/levels-common.conf /etc/nginx/snippets/levels-common.conf
+sudo install -m 0644 -o root -g root conf/sites/levels-wkcc-org       /etc/nginx/sites-available/levels-wkcc-org
+sudo nginx -t && sudo systemctl reload nginx
+```
+
+Verify: the home page, a description page, `/status.json`, `/login.php` and
+`/_internal/` all behave as before. A probe file dropped into the docroot is NOT
+executed: `echo '<?php echo 1;' > /var/cache/kayak/docroot/zz-probe.php`, then
+`curl -s -o /dev/null -w '%{http_code}\n' https://levels.wkcc.org/zz-probe.php`
+should print 404; then delete the probe.
+
+Rollback: reinstall the three nginx files from the commit before this change
+(`git show <sha>^:conf/snippets/levels-common.conf`, etc.) and reload nginx.
+The extra `open_basedir` entry and the `php/` directory are harmless to leave.
+
 ## 5. SSL certificates
 
 Temporarily allow HTTP for the ACME challenge:

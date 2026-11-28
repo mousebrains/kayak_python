@@ -178,9 +178,17 @@ def render_nginx_root(h: HostConfig) -> str:
 def render_fpm_open_basedir(h: HostConfig) -> str:
     """The PHP-FPM pool ``open_basedir`` directive — PHP's literal-path sandbox.
 
-    The served docroot + the runtime data PHP reads (status cache, DB, logs) +
-    the runtime-config file. ``open_basedir`` REPLACES (not extends) php.ini, so
-    the list must be complete.
+    The served docroot (data files PHP reads) + the runtime data PHP reads
+    (status cache, DB, logs) + the runtime-config file + the release tree the
+    PHP CODE now executes from. ``open_basedir`` REPLACES (not extends)
+    php.ini, so the list must be complete. The docroot stays FIRST (the
+    deployer's serving gate checks that).
+
+    Release entry (hardening review 2026-11-27): nginx executes PHP from
+    ``{release_root}/current/php`` (``conf/snippets/kayak-php.conf``), not
+    from the app-user-writable docroot. ``open_basedir`` compares resolved
+    paths, and ``current`` is a symlink to ``releases/<id>``, so the entry is
+    ``{release_root}/releases`` (read-only, root-owned, no secrets).
     """
     paths = [
         h.docroot,
@@ -188,5 +196,6 @@ def render_fpm_open_basedir(h: HostConfig) -> str:
         f"{h.service_home}/DB",
         f"{h.service_home}/logs",
         RUNTIME_CONFIG_PATH,
+        f"{h.release_root}/releases",
     ]
     return f"php_admin_value[open_basedir] = {':'.join(paths)}\n"

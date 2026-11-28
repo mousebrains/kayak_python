@@ -309,6 +309,24 @@ atomic_relink() {
     mv -f "$_tmp" "$_link"
 }
 
+# The PHP layer nginx EXECUTES lives at <release>/php: a stable,
+# Python-version-independent path inside the immutable, root-owned release
+# ($ROOT/current/php; conf/snippets/kayak-php.conf). Hardening review
+# 2026-11-27: PHP used to run from the copies in the shared docroot, which the
+# app user (and so the hourly pipeline that parses agency feeds) can write; the
+# docroot now only supplies data files to PHP. Copied from the release's own
+# installed wheel, so it is exactly the code that release was built from.
+# Idempotent; also run before activating or rolling back to a release staged
+# before this existed, so such a release never serves 404 for every PHP page.
+ensure_release_php() {
+    _rel="$1"
+    [ -d "$_rel/php" ] && return 0
+    _src="$("$_rel/venv/bin/python" -I -c \
+        'from kayak.resources import resource_dir; print(resource_dir("web", "php"))')"
+    cp -R "$_src" "$_rel/php.tmp.$$"
+    mv "$_rel/php.tmp.$$" "$_rel/php"
+}
+
 # Python for venv creation + wheel building. Only the stdlib `venv` module
 # (with its bundled ensurepip) is required — the host python needs NO pip of
 # its own: a scratch venv supplies pip for the wheel build, and the release
@@ -486,6 +504,7 @@ else
     "$RELEASE_DIR/venv/bin/pip" install --quiet --require-hashes -r "$REQ_LOCK"
     "$RELEASE_DIR/venv/bin/pip" install --quiet --no-deps "$WHEEL"
     cp "$WHEEL" "$REQ_LOCK" "$SCRATCH/runtime-config.json" "$RELEASE_DIR/"
+    ensure_release_php "$RELEASE_DIR"
 
     # release.json — the digest-verified release manifest (D2).
     cat > "$RELEASE_DIR/release.json" <<EOF
@@ -780,6 +799,10 @@ rollback() {
         exit "$status"
     fi
     if [ -n "$PREV_TARGET" ]; then
+        case "$PREV_TARGET" in
+            /*) ensure_release_php "$PREV_TARGET" || true ;;
+            *)  ensure_release_php "$ROOT/$PREV_TARGET" || true ;;
+        esac
         atomic_relink "$PREV_TARGET" "$ROOT/current" || \
             echo "kayak-deploy: WARNING: could not restore current -> $PREV_TARGET" >&2
         echo "kayak-deploy: current -> $PREV_TARGET (previous release)" >&2
@@ -936,6 +959,7 @@ run_app env DATABASE_URL="sqlite:///$DB_PATH" DATASET_DIR="$RELEASE_DIR/dataset"
     | "$CONFIG_INSTALLER"
 CONFIG_INSTALLED=1
 
+ensure_release_php "$RELEASE_DIR"
 log "switching $ROOT/current -> releases/$RELEASE_ID (atomic)"
 atomic_relink "releases/$RELEASE_ID" "$ROOT/current"
 SWITCHED=1
