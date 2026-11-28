@@ -3,9 +3,16 @@
 from kayak.db.models import DataType, FetchUrl, Observation, Source
 from kayak.parsers.nwrfc_textplot import NWRFCTextPlotParser
 
+# The headerless fixtures below exercise the 1-column type heuristic. Each
+# still carries a "(PDT)" marker (in a caption, since it has no Date/Time
+# header row): a page with no marker stores nothing (#231), which would make
+# their "stores N rows" / "stores nothing" assertions pass or fail for the
+# wrong reason.
+
 TEXTPLOT_FLOW = """\
 <html><body>
 <table>
+<caption>Observed (PDT)</caption>
 <tr><td>Discharge</td><td>Forecast</td></tr>
 <tr>
 <td>2024-06-15 12:00</td>
@@ -26,6 +33,7 @@ TEXTPLOT_FLOW = """\
 TEXTPLOT_INFLOW = """\
 <html><body>
 <table>
+<caption>Observed (PDT)</caption>
 <tr><td>Inflow</td><td>Forecast</td></tr>
 <tr>
 <td>2024-06-15 12:00</td>
@@ -40,6 +48,7 @@ TEXTPLOT_EMPTY = ""
 
 TEXTPLOT_FUTURE = """\
 <html><body><table>
+<caption>Observed (PDT)</caption>
 <tr><td>Discharge</td></tr>
 <tr>
 <td>2099-01-01 00:00</td>
@@ -50,6 +59,7 @@ TEXTPLOT_FUTURE = """\
 
 TEXTPLOT_NEGATIVE = """\
 <html><body><table>
+<caption>Observed (PDT)</caption>
 <tr><td>Discharge</td></tr>
 <tr>
 <td>2024-06-15 12:00</td>

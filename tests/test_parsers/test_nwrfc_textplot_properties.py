@@ -15,7 +15,8 @@ testing. The contract surface:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
@@ -31,18 +32,19 @@ _HSETTINGS = settings(
     suppress_health_check=[HealthCheck.function_scoped_fixture],
 )
 
+_PACIFIC = ZoneInfo("America/Los_Angeles")
 _STATION = "TSTLID"
 _BASE_URL = f"test://nwrfc/textplot?id={_STATION}&pe=HG"
 
 
 def _recent_textplot_date(hours_back: int = 1) -> str:
-    """NWRFC textPlot uses ``YYYY-MM-DD HH:MM``."""
-    when = datetime.now(UTC) - timedelta(hours=hours_back)
+    """NWRFC textPlot uses ``YYYY-MM-DD HH:MM`` in Pacific wall-clock time."""
+    when = datetime.now(_PACIFIC) - timedelta(hours=hours_back)
     return when.replace(microsecond=0).strftime("%Y-%m-%d %H:%M")
 
 
 def _future_textplot_date(hours_ahead: int = 1) -> str:
-    when = datetime.now(UTC) + timedelta(hours=hours_ahead)
+    when = datetime.now(_PACIFIC) + timedelta(hours=hours_ahead)
     return when.replace(microsecond=0).strftime("%Y-%m-%d %H:%M")
 
 
@@ -55,8 +57,12 @@ def _make_single_column_body(
     ``[DataType.inflow]`` if "inflow" appears verbatim in the body),
     so this shape exercises the simplest end-to-end path.
     """
+    # The "(PDT)" caption is the page's zone marker: without one the parser
+    # stores nothing (#231), which would make every "never stored" property
+    # below pass vacuously.
     return (
         "<html><body><table>\n"
+        "<caption>Observed (PDT)</caption>\n"
         f"<tr><td>{column_label}</td></tr>\n"
         f"<tr><td>{when}</td><td>{value}</td></tr>\n"
         "</table></body></html>\n"
@@ -97,6 +103,19 @@ def test_parse_never_raises_on_well_formed_body(session, sample_source, column_l
     )
     parser = _new_parser(session, sample_source)
     parser.parse(payload)
+
+
+def test_recent_marked_row_is_stored(session, sample_source):
+    """Positive control for the "never stored" properties below.
+
+    They assert an empty result, which a body the parser refuses outright
+    (no zone marker, #231) would also satisfy. This pins that the shared
+    body shape is actually stored when its row is valid.
+    """
+    payload = _make_single_column_body(when=_recent_textplot_date(2), value=100.0)
+    _new_parser(session, sample_source).parse(payload)
+    obs = session.query(Observation).filter_by(source_id=sample_source.id).all()
+    assert [o.value for o in obs] == [100.0]
 
 
 # Property 2 -----------------------------------------------------------

@@ -20,11 +20,25 @@ header row *is* present but names a column we don't map — ``pe=HP``'s
 "Pool Height", say — yields nothing at all: the label is a known-unknown,
 and guessing "flow" there would republish a pool elevation or a
 temperature as a discharge. Stale is recoverable; wrong is not.
+
+Timestamps are Pacific wall-clock time, resolved row by row against
+``America/Los_Angeles`` (issue #231). The page carries one ``(PDT)`` or
+``(PST)`` marker for its whole ~11-day span, naming the zone in force when
+it was generated, so a page fetched in the days after a DST transition
+mislabels the rows logged before it. Applying that one fixed offset to every
+row put them an hour off. The marker is used only as evidence that the page
+is Pacific local time; the offset comes from ``zoneinfo`` per row. In the
+repeated fall-back hour the two copies of each stamp are told apart by
+their order on the page. A page with no marker at all stores nothing, for
+the same reason as an unmapped column: the alternative was stamping local
+time as UTC, a silent 7-8 hour shift.
 """
 
 import logging
 import re
+from collections import Counter
 from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from kayak.db.models import DataType
 from kayak.parsers.base import BaseParser, ObservationRecord
@@ -32,6 +46,9 @@ from kayak.parsers.registry import register
 from kayak.utils.conversions import parse_datetime, safe_float
 
 logger = logging.getLogger(__name__)
+
+# NWRFC publishes every textPlot page in Pacific wall-clock time.
+_PACIFIC = ZoneInfo("America/Los_Angeles")
 
 _LABEL_TO_DTYPE = {
     "stage": DataType.gauge,
@@ -69,8 +86,8 @@ class NWRFCTextPlotParser(BaseParser):
             now = datetime.now(UTC)
 
         station = self._extract_station(self.url)
-        header_lower = text.lower()
-        tz = "PDT" if "(pdt)" in header_lower else "PST" if "(pst)" in header_lower else None
+        text_lower = text.lower()
+        pacific_marked = "(pdt)" in text_lower or "(pst)" in text_lower
 
         value_dtypes = self._infer_value_columns(text)
         if not value_dtypes:
@@ -85,10 +102,22 @@ class NWRFCTextPlotParser(BaseParser):
             r"<td[^>]*>\s*([\d]{4}-[\d]{2}-[\d]{2}\s+[\d]{2}:[\d]{2})\s*</td>" + value_re
         )
 
+        rows = _naive_rows(pattern, text)
+        if not rows:
+            return []
+        if not pacific_marked:
+            logger.error(
+                "textPlot page for %s carries no (PDT)/(PST) marker; storing nothing "
+                "rather than guessing its timezone (%d rows)",
+                station,
+                len(rows),
+            )
+            return []
+
+        stamps = _resolve_pacific([naive for naive, _ in rows], station)
         records: list[ObservationRecord] = []
-        for m in re.finditer(pattern, text):
-            when = parse_datetime(m.group(1).strip(), tz_name=tz)
-            if when is None or when > now:
+        for (_, m), when in zip(rows, stamps, strict=True):
+            if when > now:
                 continue
             for i, dt in enumerate(value_dtypes):
                 val = safe_float(m.group(i + 2))
@@ -164,3 +193,64 @@ class NWRFCTextPlotParser(BaseParser):
         """Extract station LID from textPlot URL query string."""
         m = re.search(r"[?&]id=([^&]+)", url)
         return m.group(1) if m else ""
+
+
+def _naive_rows(pattern: str, text: str) -> list[tuple[datetime, re.Match[str]]]:
+    """Each data row with its naive (still zone-less) wall-clock stamp."""
+    rows: list[tuple[datetime, re.Match[str]]] = []
+    for m in re.finditer(pattern, text):
+        naive = parse_datetime(m.group(1).strip(), assume_naive=True)
+        if naive is not None:
+            rows.append((naive, m))
+    return rows
+
+
+def _resolve_pacific(naives: list[datetime], station: str) -> list[datetime]:
+    """Resolve the page's naive Pacific wall-clock stamps to UTC, row by row.
+
+    Each stamp takes the offset in force at that instant, which is what makes
+    a page spanning a DST transition come out right (#231).
+
+    The fall-back hour (01:00-01:59 on the first Sunday of November) happens
+    twice, so a wall-clock page lists each of its stamps twice. Page order
+    tells the copies apart: the first copy met is the earlier instant (PDT,
+    ``fold=0``) on an oldest-first page and the later one (PST, ``fold=1``)
+    on a newest-first page, which is how NWRFC orders its observed rows.
+    A stamp seen only once in that hour cannot be placed with certainty and
+    gets the same "first copy" rule.
+
+    A stamp inside the spring-forward gap (02:00-02:59 on the second Sunday
+    of March) cannot occur in wall-clock time at all. Seeing one means the
+    page is not wall-clock local after all; it is logged so that the next
+    transition confirms or refutes the assumption behind this function.
+    zoneinfo resolves it with the pre-transition offset.
+    """
+    descending = len(naives) > 1 and naives[0] > naives[-1]
+    first_fold = 1 if descending else 0
+    seen: Counter[datetime] = Counter()
+    gap_rows = 0
+    out: list[datetime] = []
+    for naive in naives:
+        early = naive.replace(tzinfo=_PACIFIC, fold=0)
+        late = naive.replace(tzinfo=_PACIFIC, fold=1)
+        if early.utcoffset() == late.utcoffset():
+            aware = early
+        elif early.astimezone(UTC).astimezone(_PACIFIC).replace(tzinfo=None) == naive:
+            # Ambiguous (fall back): both readings are real instants.
+            fold = first_fold if seen[naive] == 0 else 1 - first_fold
+            seen[naive] += 1
+            aware = naive.replace(tzinfo=_PACIFIC, fold=fold)
+        else:
+            # Nonexistent (spring forward): no instant has this wall time.
+            gap_rows += 1
+            aware = early
+        out.append(aware.astimezone(UTC))
+    if gap_rows:
+        logger.warning(
+            "textPlot page for %s has %d row(s) stamped inside the spring-forward "
+            "gap, which wall-clock Pacific time cannot produce; its rows may carry "
+            "a fixed offset instead (see #231)",
+            station,
+            gap_rows,
+        )
+    return out
