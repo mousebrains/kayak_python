@@ -54,6 +54,7 @@ def test_pipeline_step_order():
         "update-gauge-cache",
         "calculator",
         "build",
+        "publish-web-db",
         "orphan-check",
         "check-reaches",
     ]
@@ -69,6 +70,7 @@ def test_pipeline_skip_fetch_drops_fetch_step():
         "update-gauge-cache",
         "calculator",
         "build",
+        "publish-web-db",
         "orphan-check",
         "check-reaches",
     ]
@@ -96,6 +98,9 @@ def test_pipeline_dag_dependencies():
         "update-gauge-cache": ("calc-rating", "fetch-licor"),
         "calculator": ("update-gauge-cache",),
         "build": ("update-gauge-cache", "calculator"),
+        # publish-web-db hangs off build alone, so a failed publish blocks
+        # neither check (see test_pipeline_publish_failure_still_runs_checks).
+        "publish-web-db": ("build",),
         "orphan-check": ("build",),
         "check-reaches": ("build",),
     }
@@ -473,3 +478,46 @@ def test_orphan_check_clean_run_exits_zero(
     # Must not raise SystemExit.
     pipeline(args)
     mock_find_orphans.assert_called_once()
+
+
+@patch("kayak.cli.pipeline._check_reaches")
+@patch("kayak.cli.pipeline._orphan_check")
+@patch("kayak.cli.pipeline.publish_web_db.publish_web_db")
+@patch("kayak.cli.pipeline.get_engine")
+@patch("kayak.cli.pipeline.build.build")
+@patch("kayak.cli.pipeline.calculator.calculator")
+@patch("kayak.cli.pipeline._update_gauge_cache")
+@patch("kayak.cli.pipeline.calc_rating.calc_rating")
+@patch("kayak.cli.pipeline.fetch_licor.fetch_licor")
+@patch("kayak.cli.pipeline.fetch_usgs_ogc.fetch_usgs_ogc")
+@patch("kayak.cli.pipeline.fetch.fetch")
+def test_pipeline_publish_failure_still_runs_checks(
+    mock_fetch,
+    mock_ogc,
+    mock_licor,
+    mock_calc_rating,
+    mock_gauge_cache,
+    mock_calculator,
+    mock_build,
+    mock_engine,
+    mock_publish,
+    mock_orphan_check,
+    mock_check_reaches,
+):
+    """A failed web-snapshot publish alerts (non-zero exit) but skips nothing.
+
+    The previous snapshot stays in place (kayak.db.web_snapshot), so the right
+    response is a page to the operator, not freezing the checks that follow.
+    """
+    conn = MagicMock()
+    mock_engine.return_value.connect.return_value.__enter__ = MagicMock(return_value=conn)
+    mock_engine.return_value.connect.return_value.__exit__ = MagicMock(return_value=False)
+    mock_publish.side_effect = RuntimeError("disk floor")
+
+    with pytest.raises(SystemExit) as exc_info:
+        pipeline(_make_args())
+    assert exc_info.value.code == 1
+    mock_build.assert_called_once()
+    mock_publish.assert_called_once()
+    mock_orphan_check.assert_called_once()
+    mock_check_reaches.assert_called_once()

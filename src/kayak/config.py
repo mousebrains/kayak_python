@@ -175,6 +175,12 @@ class KayakConfig(BaseSettings):
         validation_alias="DATASET_DIR",
     )
 
+    # The read-only copy of the river DB that the web tier reads (separation C,
+    # docs/PLAN_db_split_web_readonly.md). `levels publish-web-db`, the
+    # pipeline's last step and a kayak-deploy step, writes it here. Unset means
+    # nothing is published.
+    web_db_path: Path | None = None
+
     # Fetch pipeline
     fetch_timeout: int = Field(default=300, gt=0, le=600)
     fetch_budget: int = Field(default=240, gt=0, le=600)

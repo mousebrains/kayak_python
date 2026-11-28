@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -127,6 +128,7 @@ def _run_health_check(
     shim.chmod(0o755)
 
     env = os.environ.copy()
+    env.pop("WEB_DB_PATH", None)  # only the TestWebSnapshot cases set it
     env.update(
         {
             "SQLITE_PATH": str(db_path),
@@ -448,3 +450,44 @@ class TestSourceAlertThrottle:
         result = _run_health_check(db_path, tmp_path)
         assert result.returncode == 1, result.stdout + result.stderr
         assert "dead" in result.stdout
+
+
+class TestWebSnapshot:
+    """The web snapshot's age is checked only when WEB_DB_PATH is set."""
+
+    def _fresh_db(self, db_session: tuple[Path, Session]) -> Path:
+        db_path, session = db_session
+        _seed_source(session, "a", latest=_utcnow() - timedelta(minutes=30))
+        session.commit()
+        return db_path
+
+    def test_fresh_snapshot_is_reported_on_the_ok_line(
+        self, db_session: tuple[Path, Session], tmp_path: Path
+    ):
+        db_path = self._fresh_db(db_session)
+        snap = tmp_path / "web.db"
+        snap.write_bytes(b"x")
+        result = _run_health_check(db_path, tmp_path, {"WEB_DB_PATH": str(snap)})
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "web snapshot fresh" in result.stdout
+
+    def test_stale_snapshot_warns(self, db_session: tuple[Path, Session], tmp_path: Path):
+        db_path = self._fresh_db(db_session)
+        snap = tmp_path / "web.db"
+        snap.write_bytes(b"x")
+        four_hours_ago = time.time() - 4 * 3600
+        os.utime(snap, (four_hours_ago, four_hours_ago))
+        result = _run_health_check(db_path, tmp_path, {"WEB_DB_PATH": str(snap)})
+        assert result.returncode == 1
+        assert "web snapshot" in result.stdout and "over 3h old" in result.stdout
+
+    def test_missing_snapshot_warns(self, db_session: tuple[Path, Session], tmp_path: Path):
+        db_path = self._fresh_db(db_session)
+        result = _run_health_check(db_path, tmp_path, {"WEB_DB_PATH": str(tmp_path / "none.db")})
+        assert result.returncode == 1
+        assert "is missing" in result.stdout
+
+    def test_unset_path_skips_the_check(self, db_session: tuple[Path, Session], tmp_path: Path):
+        result = _run_health_check(self._fresh_db(db_session), tmp_path)
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert "web snapshot" not in result.stdout
