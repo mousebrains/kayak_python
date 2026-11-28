@@ -116,7 +116,7 @@ sudo systemctl start kayak-pipeline.timer kayak-decimate.timer kayak-backup-week
   it (the local copy is already removed at the end of the push).
 
 These are transient sync artifacts — the real backup rotation is the systemd
-`kayak-backup-hourly` / `kayak-backup-weekly` units (24 / 4 copies). The prune
+`kayak-backup-hourly` / `kayak-backup-weekly` units (12 / 4 copies). The prune
 globs are anchored (`kayak-[0-9]*T…`, `kayak-replaced-[0-9]*T…`) so the three
 artifact types never delete one another.
 

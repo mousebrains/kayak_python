@@ -8,7 +8,7 @@ Google Drive, layered on top of the local weekly snapshot in
 
 | When | Service | What |
 |---|---|---|
-| Hourly :38 | `kayak-backup-hourly.service` | sqlite `.backup` + WAL checkpoint + gzip; 24-copy retention. Local only. |
+| Hourly :38 | `kayak-backup-hourly.service` | sqlite `.backup` + WAL checkpoint + gzip; 12-copy retention. Local only. |
 | Sun 03:15 | `kayak-backup-weekly.service` | sqlite `.backup` + gzip + local rotation (4 copies) |
 | Sun 03:15+ | `kayak-backup-offsite.service` | rclone copy → `gdrive-crypt:`, prune to newest 26 |
 

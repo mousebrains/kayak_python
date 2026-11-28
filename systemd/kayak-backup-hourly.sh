@@ -15,8 +15,10 @@
 # includes any uncommitted WAL frames. sqlite3 .backup is safe for a
 # live DB (holds a read lock only).
 #
-# Retention: keep newest 24 .db.gz by mtime. ~80 MB compressed × 24 ≈
-# 1.9 GB ceiling — fits on the Hetzner CPX21 disk envelope.
+# Retention: keep newest 12 .db.gz by mtime. Measured 2026-11-28: the DB is
+# ~1 GB and each copy ~190 MB compressed, so ~2.3 GB in all (24 copies had
+# grown to ~4.5 GB of the host's 38 GB disk). RPO stays ≤ 1 h; restores reach
+# back 12 h, and the weekly copies cover longer.
 
 set -euo pipefail
 
@@ -34,7 +36,7 @@ if [[ "$BACKUP_DIR" != /* ]]; then
     echo "Error: KAYAK_BACKUP_DIR must be an absolute path (got '${BACKUP_DIR}')" >&2
     exit 1
 fi
-KEEP=24
+KEEP=12
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
 DEST="$BACKUP_DIR/hourly-$STAMP.db"
 

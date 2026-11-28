@@ -118,7 +118,7 @@ through the same channel.
 
 ### Where backups live
 
-- **Hourly local:** `/home/pat/backups/hourly-*.db.gz` (24 newest).
+- **Hourly local:** `/home/pat/backups/hourly-*.db.gz` (12 newest).
   Filename is the UTC second-resolution timestamp.
 - **Weekly local:** `/home/pat/backups/backup-*.db.gz` (4-copy
   retention: newest plus positions 1/3/5 in the sorted list).

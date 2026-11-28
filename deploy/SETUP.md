@@ -631,7 +631,7 @@ systemctl list-timers 'kayak-*' --all
 
 Expected schedule (14 timers; most jittered via `RandomizedDelaySec=`):
 - **kayak-pipeline.timer** — every hour at `:12` (fetches data, builds HTML)
-- **kayak-backup-hourly.timer** — every hour at `:38` (sqlite `.backup` + WAL checkpoint; 24-copy retention; RPO ≤ 1h)
+- **kayak-backup-hourly.timer** — every hour at `:38` (sqlite `.backup` + WAL checkpoint; 12-copy retention; RPO ≤ 1h)
 - **kayak-healthcheck.timer** — every hour at `:45` (data-freshness check)
 - **kayak-decimate.timer** — daily at 02:32 (thins old observations, VACUUM)
 - **kayak-editor-retention.timer** — daily at 03:45 (prunes expired editor sessions + magic links)

@@ -1,6 +1,6 @@
 # PLAN: split the editor tables out so the web tier can't write river data
 
-Status: **design; spike items 1–2 done 2026-11-27 (results in §4)**, implementation not started. Written 2026-11-27 as part of the hardening
+Status: **design settled 2026-11-28**: spike items 1–2 done 2026-11-27 (results in §4), open questions resolved (§10), option (b) chosen with hourly backups trimmed to pay for its disk. Implementation proceeds in the stages of §11. Written 2026-11-27 as part of the hardening
 review (branch `hardening/2026-11-27`), as phase C of the "wider separation":
 
 - A: PHP-FPM runs as a dedicated user, `kayak-web` (done, `521c434`).
@@ -243,14 +243,44 @@ runbook.
 | Migration runbook and rehearsal on a copy of the live DB | 0.5 day |
 | **Total** | **about 3–4 days**, most of it test plumbing |
 
-## 10. Open questions
+## 10. Open questions, resolved 2026-11-28
 
-1. Does any PHP page need data fresher than the last pipeline run? If so,
-   option (b) needs that page to read from somewhere else, or option (a) is
-   needed.
-2. Is copying about 1 GB per pipeline run acceptable for this disk (16 GB
-   free, SSD wear)? Alternative: publish a reduced snapshot holding only the
-   tables and columns PHP reads.
-3. Should `edit_history` stay on the editor side? It's an audit trail written
-   by the bridge/maintainer flow and links to `change_request`, so yes by FK.
-   Confirm nothing on the river side reads it.
+1. **Does any PHP page need data fresher than the last pipeline run? No.**
+   Only three things write river tables: the hourly pipeline, `decimate`
+   (02:32 daily, and it only deletes rows older than 30 days), and deploys
+   (`sync-metadata`, the geometry import). `fetch-osmb` writes map-layer files,
+   `audit-gauges` writes its own cache DB, and the editor bridge and retention
+   jobs write editor tables. So the snapshot is published at the end of each
+   pipeline run and of each deploy; `decimate`'s deletions reach the web at the
+   next pipeline publish.
+2. **Is copying about 1 GB per pipeline run acceptable? Yes, with the hourly
+   backups trimmed.** A reduced snapshot saves nothing: by `dbstat`,
+   `observation` is 1,041.2 of the DB's 1,047 MB (the next largest table,
+   `reach`, is 4.8 MB), and PHP reads `observation`. The full snapshot costs
+   about 1 GB of disk steadily and about 2 GB during a publish (the new copy,
+   plus the old file until in-flight requests close it). The host has 38 GB,
+   21 GB used and 15 GB free; its biggest consumer was the backups, 5.6 GB, with
+   24 hourly copies of about 190 MB each. Decision (Pat): build the full
+   snapshot, and cut hourly retention from 24 to 12, which frees about 2.3 GB,
+   so free space ends up at least where it was. The ~1 GB/h of disk writes is
+   accepted.
+3. **Should `edit_history` stay on the editor side? Yes.** Nothing outside the
+   editor code reads it; the only PHP mentions are comments in `edit.php` and
+   `review_logic.php`.
+
+## 11. Stages
+
+Each stage is its own PR, and nothing changes on prod until stage 4.
+
+1. **Groundwork:** this section and §10; hourly backup retention cut to 12.
+2. **Publish step:** a pat-run command (the pipeline's last step, and in
+   `kayak-deploy` after migrate/sync) writes the snapshot per §4, including
+   `journal_mode=DELETE` on the copy before the atomic `mv`. The health check
+   and status page report its age. Nothing reads the snapshot yet.
+3. **Split:** `editor.db` with its own migration chain; two Python engines;
+   PHP opens the snapshot read-only and `ATTACH`es `editor.db` read-write; all
+   behind `editor_database_path`, where unset means today's single file. CI
+   tests both modes.
+4. **Runbook and switch:** the §6 migration rehearsed on a copy of the live DB,
+   then run on prod by the operator, with the §8 rollout and a one-week soak
+   before dropping the `zz_migrated_*` tables.
