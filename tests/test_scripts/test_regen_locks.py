@@ -46,12 +46,6 @@ def test_ci_drift_check_runs_the_script_and_no_inline_export() -> None:
     assert not re.search(r"^\s*[^#\s].*\buv (export|pip compile)\b", ci_text, re.MULTILINE)
 
 
-def test_ci_can_be_dispatched() -> None:
-    """The lock workflow starts CI on its own push with workflow_dispatch."""
-    triggers = _workflow("ci.yml")[True]  # PyYAML reads the bare key `on` as True
-    assert "workflow_dispatch" in triggers
-
-
 def test_lock_workflow_runs_the_script() -> None:
     jobs = _workflow("dependabot-locks.yml")["jobs"]
     assert "scripts/regen-locks.sh" in [s.get("run") for s in _steps(jobs["regenerate"])]

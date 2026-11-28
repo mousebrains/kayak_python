@@ -9,12 +9,14 @@ name: Dependabot lock export
 # Two jobs, so the token that can write never runs third-party code:
 #   regenerate  read-only token. Installs uv (astral-sh/setup-uv), resolves the
 #               build requirements from PyPI, and hands back a patch artifact.
-#   push        contents + actions write. Uses only GitHub's own actions and
-#               git, and refuses a patch that touches anything but the two locks.
+#   push        contents write. Uses only GitHub's own actions and git, and
+#               refuses a patch that touches anything but the two locks.
 #
-# A push made with GITHUB_TOKEN doesn't start CI normally: the pull_request run
-# it causes waits for "Approve workflows to run". So the push job also starts
-# ci.yml on the branch with workflow_dispatch, which always runs.
+# CI on the pushed commit waits for a maintainer to click "Approve workflows to
+# run" on the PR: GitHub holds pull_request runs caused by a GITHUB_TOKEN push
+# that way, and that approval is the human checkpoint, so it isn't automated.
+# (A workflow_dispatch run of ci.yml was tried on 2026-11-28 instead: it ran,
+# but its checks don't count toward the PR's required checks.)
 #
 # The commit message carries "[dependabot skip]", which lets Dependabot keep
 # force-pushing over the branch (rebases, newer versions). Each of its pushes
@@ -117,7 +119,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write # push the commit
-      actions: write # start ci.yml on it
     steps:
       # Credentials stay persisted (the default) because this job pushes; it
       # uploads no artifacts, so they can't leak that way.
@@ -136,7 +137,6 @@ jobs:
         run: |
           if [ "$(git rev-parse HEAD)" != "$SHA" ]; then
             echo "::notice::$BRANCH moved after the locks were regenerated; the run for its new head handles it"
-            echo "skipped=true" >> "$GITHUB_ENV"
             exit 0
           fi
           # The patch came from a job that ran third-party code: apply it only
@@ -163,9 +163,4 @@ jobs:
           # Not a force push: if the branch moved meanwhile, this fails and the
           # run for the new head takes over.
           git push origin "HEAD:refs/heads/$BRANCH"
-      - name: Start CI on the new commit
-        if: env.skipped != 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ needs.regenerate.outputs.branch }}
-        run: gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref "$BRANCH"
+          echo "::notice::Pushed. CI on the new commit waits for \"Approve workflows to run\" on the PR."

@@ -1,0 +1,6 @@
+# Findings gitleaks reports that are known not to be secrets, by fingerprint
+# (commit:path:rule:line). Only a full-history scan reaches these.
+#
+# A deliberately wrong password in a test command (expecting 429s from the
+# edit.php rate limit); the file was deleted in 2a9eea8.
+b9cf3bba3564934618cff6010fd8fa9e019bd19e:docs/review-2026-04-20.md:curl-auth-user:213
