@@ -34,8 +34,11 @@
 #
 # Tool versions: CI's ruff lint job installs the ruff version uv.lock pins, so
 # a ruff bump here moves CI with it. .pre-commit-config.yaml pins its own ruff
-# and mypy revs. tests/test_dependency_pins.py fails when they differ from
-# uv.lock, so a bump PR touching ruff or mypy also bumps those two `rev:` lines.
+# and mypy revs, and tests/test_dependency_pins.py fails when they differ from
+# uv.lock. scripts/regen-locks.sh rewrites those two `rev:` lines from uv.lock,
+# so the lock export workflow fixes them on a bump PR along with the locks.
+# (A fix pushed by hand to a Dependabot branch must NOT say "[dependabot
+# skip]": that lets Dependabot's next rebase drop it, as happened on #261.)
 version: 2
 updates:
   - package-ecosystem: github-actions

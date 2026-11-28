@@ -327,7 +327,8 @@ jobs:
         # kayak-deploy installs the release venv from requirements-prod.lock and
         # builds the wheel from requirements-build.lock, both hash-pinned (PR
         # #190: no dependency resolution at deploy time), so both must stay in
-        # lockstep with uv.lock and [build-system].requires. Regenerate with
+        # lockstep with uv.lock and [build-system].requires. The script also
+        # checks the pre-commit ruff/mypy revs against uv.lock. Regenerate with
         # scripts/regen-locks.sh; on Dependabot PRs, dependabot-locks.yml does it.
         run: scripts/regen-locks.sh --check
 

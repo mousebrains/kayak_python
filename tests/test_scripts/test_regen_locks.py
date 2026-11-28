@@ -77,3 +77,27 @@ def test_lock_workflow_commit_lets_dependabot_keep_rebasing() -> None:
     )
     assert "[dependabot skip]" in runs
     assert "git push origin" in runs and "--force" not in runs
+
+
+def test_workflow_and_script_agree_on_the_files_they_own() -> None:
+    """The script's file list, the workflow's diff, its patch allowlist and its commit match.
+
+    A file the script starts writing but the workflow doesn't carry would be
+    regenerated and then refused (or silently left out of the commit).
+    """
+    script = _SCRIPT.read_text(encoding="utf-8")
+    m = re.search(r"^for f in ([^;]+); do", script, re.MULTILINE)
+    assert m, "regen-locks.sh's `for f in ...` loop not found"
+    owned = set(m.group(1).split())
+    runs = "\n".join(
+        str(s.get("run", ""))
+        for job in _workflow("dependabot-locks.yml")["jobs"].values()
+        for s in _steps(job)
+    )
+    diff = re.search(r"git diff --binary -- ([^>]+)>", runs)
+    commit = re.search(r"commit -q -F - -- ([^<]+)<<", runs)
+    allowed = re.search(r"^\s*([\w.|\s-]+)\) ;;$", runs, re.MULTILINE)
+    assert diff and commit and allowed
+    assert set(diff.group(1).split()) == owned
+    assert set(commit.group(1).split()) == owned
+    assert {f.strip() for f in allowed.group(1).split("|")} == owned
