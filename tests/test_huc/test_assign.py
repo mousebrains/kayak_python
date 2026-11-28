@@ -21,7 +21,7 @@ from kayak.huc.assign import assign_one, load_huc12, run, upsert_huc_names  # no
 
 
 @pytest.fixture(scope="session")
-def synthetic_gpkg(tmp_path_factory) -> Path:
+def synthetic_gpkg(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Build a minimal WBD-style GPKG with three side-by-side square polygons.
 
     Three HUC12s share the same HUC8 prefix '17091234'; HUC10 prefixes split

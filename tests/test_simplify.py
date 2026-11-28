@@ -9,30 +9,30 @@ from kayak.utils.simplify import parse_geom, simplify
 
 class TestSimplify:
     def test_straight_line_reduces_to_endpoints(self):
-        points = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]
+        points: list[tuple[float, float]] = [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]
         result = simplify(points, 0.1)
         assert result == [(0, 0), (4, 0)]
 
     def test_significant_bend_preserved(self):
-        points = [(0, 0), (1, 0), (2, 5), (3, 0), (4, 0)]
+        points: list[tuple[float, float]] = [(0, 0), (1, 0), (2, 5), (3, 0), (4, 0)]
         result = simplify(points, 0.1)
         assert (2, 5) in result
         assert result[0] == (0, 0)
         assert result[-1] == (4, 0)
 
     def test_two_points_unchanged(self):
-        points = [(0, 0), (1, 1)]
+        points: list[tuple[float, float]] = [(0, 0), (1, 1)]
         assert simplify(points, 0.1) == [(0, 0), (1, 1)]
 
     def test_one_point_unchanged(self):
-        points = [(5, 5)]
+        points: list[tuple[float, float]] = [(5, 5)]
         assert simplify(points, 0.1) == [(5, 5)]
 
     def test_empty_list(self):
         assert simplify([], 0.1) == []
 
     def test_large_epsilon_reduces_to_endpoints(self):
-        points = [(0, 0), (1, 0.5), (2, 0.1), (3, -0.3), (4, 0)]
+        points: list[tuple[float, float]] = [(0, 0), (1, 0.5), (2, 0.1), (3, -0.3), (4, 0)]
         result = simplify(points, 100)
         assert result == [(0, 0), (4, 0)]
 

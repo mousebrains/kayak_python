@@ -14,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from pydantic import AnyHttpUrl
 
 from kayak.config import KayakConfig
 from kayak.db.models import (
@@ -64,7 +65,7 @@ class FakeGitHubClient:
         n = self.by_head.get(head_branch)
         return self.prs.get(n) if n is not None else None
 
-    def create_pr(self, *, head_branch, base_branch, title, body):
+    def create_pr(self, *, head_branch, base_branch, title, body) -> PullRequest:
         n = self._next
         self._next += 1
         pr = PullRequest(
@@ -110,7 +111,7 @@ def _cfg(review_url: str | None = None) -> KayakConfig:
         editor_bridge_dataset_name="testrepo",
         editor_bridge_base_branch="main",
         editor_bridge_branch_prefix="editor-proposal/",
-        editor_bridge_review_url=review_url,
+        editor_bridge_review_url=AnyHttpUrl(review_url) if review_url is not None else None,
     )
 
 
@@ -217,8 +218,8 @@ def test_happy_path_opens_pr_and_pushes_branch(session, editor, origin):
     assert bridge.state == BridgeState.pr_open
     assert bridge.branch_name == f"editor-proposal/{bridge.change_request_id}-1"
     assert bridge.pr_number == 1
-    assert bridge.pr_url.endswith("/pull/1")
-    assert len(bridge.pr_head_sha) == 40
+    assert bridge.pr_url is not None and bridge.pr_url.endswith("/pull/1")
+    assert bridge.pr_head_sha is not None and len(bridge.pr_head_sha) == 40
 
     # The proposal branch landed in the remote with the edit; main is untouched.
     assert "new desc" in _show(origin, f"{bridge.branch_name}:reach.csv")

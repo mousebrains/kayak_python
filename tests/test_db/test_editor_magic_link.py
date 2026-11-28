@@ -5,11 +5,12 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select, update
+from sqlalchemy.orm import Session
 
 from kayak.db.models import EditorMagicLink
 
 
-def _consume(session, token_hash: str) -> EditorMagicLink | None:
+def _consume(session: Session, token_hash: str) -> EditorMagicLink | None:
     """Python mirror of src/kayak/web/php/includes/auth.php::consume_magic_link() intent.
 
     Find an unused, unexpired link, mark used_at, return the row.

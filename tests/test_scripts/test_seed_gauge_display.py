@@ -12,7 +12,9 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from seed_gauge_display import (
+# scripts/ isn't on mypy_path (it is imported here via sys.path), so mypy
+# can't resolve it.
+from seed_gauge_display import (  # type: ignore[import-not-found]
     _FORK_ORDER,
     _rank_fork,
     basin_and_fork,

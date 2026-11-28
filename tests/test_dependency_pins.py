@@ -27,6 +27,7 @@ from __future__ import annotations
 import re
 import tomllib
 from pathlib import Path
+from typing import Any, cast
 
 import yaml
 
@@ -47,7 +48,7 @@ def _uv_lock_versions() -> dict[str, str]:
 
 def _build_requires() -> list[str]:
     pyproject = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    return pyproject["build-system"]["requires"]
+    return cast(list[str], pyproject["build-system"]["requires"])
 
 
 def test_build_requires_are_exact_pins():
@@ -80,7 +81,7 @@ def _precommit_rev(repo_suffix: str) -> str:
     config = yaml.safe_load((_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
     revs = [r["rev"] for r in config["repos"] if str(r.get("repo", "")).endswith(repo_suffix)]
     assert len(revs) == 1, f"expected one {repo_suffix} repo in .pre-commit-config.yaml"
-    return revs[0]
+    return cast(str, revs[0])
 
 
 def test_precommit_ruff_matches_uv_lock():
@@ -89,6 +90,44 @@ def test_precommit_ruff_matches_uv_lock():
 
 def test_precommit_mypy_matches_uv_lock():
     assert _precommit_rev("/mirrors-mypy") == "v" + _uv_lock_versions()["mypy"]
+
+
+def _requirement_name(spec: str) -> str:
+    return _norm(re.split(r"[<>=!~\[;\s]", spec.strip(), maxsplit=1)[0])
+
+
+def test_precommit_mypy_hook_covers_runtime_deps():
+    """The isolated mypy hook must install every runtime dependency (or its stubs).
+
+    The hook doesn't run in CI, so nothing else notices when one is missing:
+    mypy just reports it as unresolvable. nh3 (#152) and pyjwt (the editor
+    bridge) went missing that way, and the local hook failed on every run from
+    June to November 2026. A dependency counts as covered when the hook installs
+    it, installs ``types-<name>`` or ``<name>-stubs``, or pyproject tells mypy to
+    ignore its missing imports.
+    """
+    pyproject = tomllib.loads((_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    runtime = {_requirement_name(d) for d in pyproject["project"]["dependencies"]}
+    hooks = [h for h in _precommit_hook("/mirrors-mypy")["hooks"] if h["id"] == "mypy"]
+    assert len(hooks) == 1
+    installed = {_requirement_name(d) for d in hooks[0].get("additional_dependencies", [])}
+    ignored = {
+        _norm(module.removesuffix(".*"))
+        for override in pyproject["tool"]["mypy"].get("overrides", [])
+        if override.get("ignore_missing_imports")
+        for module in (
+            override["module"] if isinstance(override["module"], list) else [override["module"]]
+        )
+    }
+    uncovered = sorted(
+        name
+        for name in runtime
+        if not {name, f"types-{name}", f"{name}-stubs"} & installed and name not in ignored
+    )
+    assert uncovered == [], (
+        f"add {uncovered} to the mypy hook's additional_dependencies in "
+        ".pre-commit-config.yaml (or their stub packages)"
+    )
 
 
 def test_ci_lint_reads_ruff_version_from_uv_lock():
@@ -110,14 +149,14 @@ def _package_json_biome() -> str:
         f"package.json must pin @biomejs/biome exactly (got {version!r}); CI installs "
         "that string verbatim"
     )
-    return version
+    return cast(str, version)
 
 
 def _precommit_hook(repo_suffix: str) -> dict:
     config = yaml.safe_load((_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
     repos = [r for r in config["repos"] if str(r.get("repo", "")).endswith(repo_suffix)]
     assert len(repos) == 1, f"expected one {repo_suffix} repo in .pre-commit-config.yaml"
-    return repos[0]
+    return cast(dict[str, Any], repos[0])
 
 
 def test_precommit_biome_matches_package_json():

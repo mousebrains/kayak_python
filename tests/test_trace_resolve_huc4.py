@@ -45,7 +45,9 @@ PUTIN = (42.0, -116.0)
 TAKEOUT = (42.5, -116.5)
 
 
-def _patch_find(monkeypatch: pytest.MonkeyPatch, results: dict) -> None:
+def _patch_find(
+    monkeypatch: pytest.MonkeyPatch, results: dict[tuple[float, float], tuple[object, ...]]
+) -> None:
     """Patch find_huc4_with_distance to return results[(lat, lon)] = (huc4, dist)."""
 
     def fake(lat: float, lon: float, buffer_deg: float = 0.15) -> tuple:

@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 from kayak.cli import fetch_osmb
 from kayak.dataset.map import MapConfig, MapLayer
 
 
 def _layer(**overrides: object) -> MapLayer:
-    data = {
+    data: dict[str, Any] = {
         "key": "hazards",
         "label": "Hazards",
         "color": "#abcdef",

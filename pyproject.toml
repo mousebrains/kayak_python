@@ -144,6 +144,14 @@ disallow_untyped_defs = true
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
+# tests/ is type-checked too (CI's typecheck job and the pre-commit hook).
+# Test functions and fixtures needn't be annotated, but check_untyped_defs
+# (above) still checks every body, so a test that calls the code with the
+# wrong types, or reads an attribute that isn't there, fails the gate.
+module = "tests.*"
+disallow_untyped_defs = false
+
+[[tool.mypy.overrides]]
 # trace.py is a wholesale move of a standalone script that pre-dates the
 # strict-typing regime; typing it gradually rather than front-loading 19+
 # annotations in a refactor commit. Narrowed from kayak.tracing.* so the

@@ -1,7 +1,7 @@
 """Douglas-Peucker polyline simplification and geometry parsing."""
 
 
-def parse_geom(geom_str: str) -> list[tuple[float, float]]:
+def parse_geom(geom_str: str | None) -> list[tuple[float, float]]:
     """Parse "lon lat,lon lat,..." text into [(lon, lat), ...] tuples."""
     if not geom_str or not geom_str.strip():
         return []

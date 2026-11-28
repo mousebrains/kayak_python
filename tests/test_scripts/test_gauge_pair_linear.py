@@ -497,7 +497,8 @@ def _render_toy_markdown(gpl: Any, calc_handles: list[str]) -> str:
     targ = dict(zip(keys, ys, strict=True))
     fit = gpl.fit_ols([x1, x2], ys, False)
     cu = gpl.coef_uncertainty([x1, x2], ys, keys, False, fit, n_boot=50, seed=0)
-    return gpl.render_markdown(
+    # gpl is loaded from scripts/ by path, so mypy sees it as Any.
+    markdown: str = gpl.render_markdown(
         name="toy_handles",
         predictor_sites=["111", "222"],
         target_site="999",
@@ -515,6 +516,7 @@ def _render_toy_markdown(gpl: Any, calc_handles: list[str]) -> str:
         stab=[(keys[0], fit)],
         calc_handles=calc_handles,
     )
+    return markdown
 
 
 def test_reproduce_snippet_carries_custom_calc_handles():

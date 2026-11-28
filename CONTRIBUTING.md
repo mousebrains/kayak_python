@@ -34,7 +34,7 @@ All code must pass lint, type checking, and tests before merge.
 
 ```bash
 make lint       # ruff check + ruff format --check (src/ tests/ scripts/ docs/one-offs/)
-make typecheck  # mypy src/ + the gated metadata/elevation scripts
+make typecheck  # mypy src/ + the gated metadata/elevation scripts + tests/
 make test       # pytest
 make check      # lint-all (Python + PHP/JS/CSS/shell) + typecheck + test
 ```

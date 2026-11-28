@@ -18,17 +18,24 @@ repos:
           - lxml-stubs
           - aiohttp
           - httpx
+          - nh3
           - pydantic>=2.7
           - pydantic-settings>=2.14.2
+          # For tests/ (its imports beyond what src/ needs).
+          - pytest
+          - hypothesis
+          - numpy
+          - pyjwt
+          - cryptography
         pass_filenames: false
         # Mirror CI's `mypy src/ scripts/import_metadata.py
-        # scripts/refresh_reach_elevations.py`. The
+        # scripts/refresh_reach_elevations.py tests/`. The
         # hook runs in an isolated env with no
         # editable kayak install; `mypy_path = "src"` in pyproject lets the
         # scripts resolve `kayak.*` here (additional_dependencies above cover
         # their third-party imports). Keeps the local gate from passing what CI
         # rejects.
-        args: [src/, scripts/import_metadata.py, scripts/refresh_reach_elevations.py]
+        args: [src/, scripts/import_metadata.py, scripts/refresh_reach_elevations.py, tests/]
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1

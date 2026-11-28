@@ -32,7 +32,7 @@ def _seed_observations(
 
 
 def _count_obs(session) -> int:
-    return session.execute(text("SELECT COUNT(*) FROM observation")).scalar()
+    return int(session.execute(text("SELECT COUNT(*) FROM observation")).scalar_one())
 
 
 class TestDecimateDryRun:
