@@ -150,9 +150,48 @@ class TestCuratedForkOrder:
             "Salmon", 5900.0, 807.0
         )
 
+    def test_santiam_fork_order_matches_the_clubs_own_reach_curation(self):
+        """Pinned to reach.csv, not to a restatement of the constant.
+
+        kayak_data's reach.csv orders the Santiam reaches by `sort_name`:
+        "Santiam ad 01-05" Little North Santiam, "ba 0" / "bz 01-05" North
+        Santiam, "cd 01-02" Middle Santiam, "da 01-02" / "db aa 0" South
+        Santiam, "ea aa 0" the mainstem — the order the index page shows and
+        the one asked for on the gauges page (LN, N, M, S, main). If this
+        fails, re-derive it from reach.csv — do not simply paste in the new
+        value.
+        """
+        assert _FORK_ORDER["santiam"] == ("little", "north", "middle", "south")
+
+    def test_santiam_gauges_sort_like_the_reach_list(self):
+        """End-to-end over the basin's real gauge metadata (kayak_data gauge.csv).
+
+        (display name, river, elevation ft, drainage area sq mi) for all
+        eleven Santiam gauges, listed here in the reach list's order. Before
+        the Santiam entry the alphabet put Middle (m) between Little North
+        (l) and North (n).
+        """
+        gauges = [
+            ("Little North Santiam at Elkhorn", "Little North Santiam", 1157.87, 53.1),
+            ("Little North Santiam at Mehama", "Little North Santiam", 655.0, 112.0),
+            ("North Santiam at Boulder Creek", "North Santiam", 1590.0, 216.0),
+            ("North Santiam at Niagara", "North Santiam", 1093.78, 453.0),
+            ("North Santiam at Mehama", "North Santiam", 605.78, 654.35),
+            ("North Santiam at Greens Bridge, nr Jefferson", "North Santiam", 231.54, 736.0),
+            ("Middle Santiam at Cascadia", "Middle Santiam", 1040.0, 104.0),
+            ("Middle Santiam at Green Peter Dam", "Middle Santiam", 704.8, None),
+            ("South Santiam at Cascadia", "South Santiam", 775.0, 174.0),
+            ("South Santiam at Waterloo", "South Santiam", 370.0, 640.0),
+            ("Santiam at Jefferson", "Santiam", 199.63, 1790.0),
+        ]
+        keyed = {name: build_sort_name(river, el, da) for name, river, el, da in gauges}
+        expected = [name for name, *_ in gauges]
+        assert sorted(keyed, key=keyed.__getitem__) == expected
+
     def test_other_basins_stay_alphabetical(self):
-        """_FORK_ORDER names only the Salmon basin; nothing else is re-ranked."""
-        assert build_sort_name("North Santiam", 655.0, 654.0) == "santiam|0north|009345|000654"
+        """Only the basins _FORK_ORDER names are re-ranked."""
+        assert set(_FORK_ORDER) == {"salmon", "santiam"}
+        assert build_sort_name("North Umpqua", 655.0, 654.0) == "umpqua|0north|009345|000654"
         assert build_sort_name("Middle Fork Willamette", 600.0, 100.0).startswith(
             "willamette|0middle|"
         )
@@ -187,14 +226,15 @@ class TestCuratedForkOrder:
 
     def test_unranked_basin_is_untouched(self):
         """A basin with no _FORK_ORDER entry keeps bare, alphabetical labels."""
-        assert _rank_fork("Santiam", "north") == "north"
-        assert _rank_fork("Umpqua", "south") == "south"
+        assert _rank_fork("Umpqua", "north") == "north"
+        assert _rank_fork("Willamette", "south") == "south"
 
     def test_rank_prefix_cannot_reach_the_field_delimiter(self):
         """Numeric ranks, so 26+ forks can't walk 'a'+i past 'z' into '|'."""
-        for i, fork in enumerate(_FORK_ORDER["salmon"]):
-            assert _rank_fork("Salmon", fork) == f"{i:02d}-{fork}"
-            assert "|" not in _rank_fork("Salmon", fork)
+        for basin, order in _FORK_ORDER.items():
+            for i, fork in enumerate(order):
+                assert _rank_fork(basin, fork) == f"{i:02d}-{fork}"
+                assert "|" not in _rank_fork(basin, fork)
 
 
 class TestBuildSortName:

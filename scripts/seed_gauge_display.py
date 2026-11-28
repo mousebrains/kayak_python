@@ -86,10 +86,12 @@ _LITTLE_RE = re.compile(r"^Little\s+", re.IGNORECASE)
 # therefore requires the literal "Fork" after these, which also keeps the next
 # entry from misreading, say, "Bear Creek" as ("Creek", "bear").
 _NAMED_FORKS = ("Yankee",)
-# Basins whose forks are ordered explicitly instead of alphabetically, listed
-# upstream → downstream by where each fork's water joins the mainstem. The
-# default sort is the fork label itself, which carries no geography: it reads
-# well where the alphabet cooperates, but strands "yankee" behind "south".
+# Basins whose forks are ordered explicitly instead of alphabetically, in the
+# order the club's own reach list curates them (kayak_data reach.csv
+# `sort_name`, which is what the index page sorts by). The default sort is the
+# fork label itself, which carries no geography: it reads well where the
+# alphabet cooperates, but strands "yankee" behind "south" and puts the Middle
+# Santiam between the Little North Santiam and the North Santiam it feeds.
 #
 # The Salmon sequence is the club's own, taken from reach.csv's curated
 # "Salmon ag NN": ag 01 Yankee Fork, ag 02 EF Salmon, ag 03 MF, ag 04 EF of SF,
@@ -106,11 +108,22 @@ _NAMED_FORKS = ("Yankee",)
 # Only the latter has a gauge today; adding an EF Salmon gauge means splitting
 # the label, not reordering this list.
 #
-# Only the named basin is affected; everywhere else stays alphabetical. A fork
-# absent from its basin's list keeps its bare label, which sorts after the
-# ranked ones and so lands at the end of the fork group, ahead of the mainstem.
+# The Santiam sequence is likewise reach.csv's: "Santiam ad NN" Little North
+# Santiam, "ba"/"bz NN" North Santiam, "cd NN" Middle Santiam, "da"/"db"
+# South Santiam, then "ea" the mainstem. Ranking "little" first keeps the
+# Little North Santiam adjacent to the North Santiam it joins (just above it,
+# as on the reach list) even though basin_and_fork labels it only "little".
+# Within each fork the elevation key already runs upstream → downstream
+# (Elkhorn → Mehama, Boulder Creek → Greens Bridge, Cascadia → Green Peter /
+# Waterloo), matching the reach list too.
+#
+# Only the named basins are affected; everywhere else stays alphabetical. A
+# fork absent from its basin's list gets the _UNRANKED_FORK prefix, which sorts
+# after every ranked one and so lands at the end of the fork group, ahead of
+# the mainstem.
 _FORK_ORDER = {
     "salmon": ("yankee", "middle", "east", "south", "little"),
+    "santiam": ("little", "north", "middle", "south"),
 }
 # Rank given to a fork inside a ranked basin that the basin's list doesn't
 # name. Above any real index, so such a fork sorts after every curated one
