@@ -434,7 +434,7 @@ function _render_description_fields_and_map(array $reach, array $related, array 
             ? $gauge['location']
             : (($gauge['display_name'] ?? '') !== '' ? $gauge['display_name'] : $gauge['name']);
         $gauge_html = '<a href="' . pubhash_url('gauge', $gauge['id']) . '">'
-            . htmlspecialchars((string)$gauge_label) . '</a>';
+            . htmlspecialchars($gauge_label) . '</a>';
     }
     $fields = [
         'Description' => $reach['description'],
@@ -515,7 +515,7 @@ function _render_description_fields_and_map(array $reach, array $related, array 
             // Capture first and skip the wrapper when the SVG is '' (a
             // profile with < 2 samples) so we don't emit an empty div.
             $gp_svg = generate_gradient_profile_svg(
-                (string)$reach['gradient_profile'],
+                $reach['gradient_profile'],
                 $reach['id'],
                 length_mi: $reach['length'],
                 putin_lat: $reach['latitude_start'],

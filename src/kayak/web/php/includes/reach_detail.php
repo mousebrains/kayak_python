@@ -91,7 +91,7 @@ function handle_reach_detail(
         // profile with < 2 samples (very short reaches). Skip the wrapper
         // in that case so we don't emit an empty container div.
         $gp_svg = generate_gradient_profile_svg(
-            (string)$reach['gradient_profile'],
+            $reach['gradient_profile'],
             $reach['id'],
             length_mi: $reach['length'],
             putin_lat: $reach['latitude_start'],
@@ -569,7 +569,7 @@ function _render_reach_linked_gauge(?array $gauge): void
     }
     echo '<h3 style="margin-top:1rem">Linked Gauge</h3>';
     echo '<table class="desc-table">';
-    $gname = htmlspecialchars((string)(($gauge['display_name'] ?? '') !== '' ? $gauge['display_name'] : $gauge['name']));
+    $gname = htmlspecialchars(($gauge['display_name'] ?? '') !== '' ? $gauge['display_name'] : $gauge['name']);
     $gloc = htmlspecialchars($gauge['location'] ?? '');
     $ghref = pubhash_url('gauge', $gauge['id']);
     echo "<tr><td>Gauge</td><td><a href=\"{$ghref}\">$gname</a></td></tr>\n";

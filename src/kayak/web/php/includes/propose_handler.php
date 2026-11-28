@@ -71,8 +71,8 @@ function handle_propose(PDO $db, array $ed, string $type, int $id): void
     /** @var array{id: int, updated_at: string|null, gauge_id: int|null, name: string|null, display_name: string|null, sort_name: string|null, nature: string|null, description: string|null, difficulties: string|null, basin: string|null, basin_area: float|null, elevation: float|null, elevation_lost: float|null, length: float|null, gradient: float|null, features: string|null, latitude: float|null, longitude: float|null, latitude_start: float|null, longitude_start: float|null, latitude_end: float|null, longitude_end: float|null, no_show: int, notes: string|null, optimal_flow: float|null, region: string|null, remoteness: string|null, scenery: string|null, season: string|null, watershed_type: string|null, aw_id: int|null, river: string|null, max_gradient: float|null, geom: string|null, huc: string|null, map_only: int, no_flow_range: int, gradient_profile: string|null, gradient_unreliable: int} $reach */
     $reach = get_reach_or_404($id);
     $reach_name = ($reach['display_name'] ?? '') !== ''
-        ? (string)$reach['display_name']
-        : (($reach['name'] ?? '') !== '' ? (string)$reach['name'] : "Reach #$id");
+        ? $reach['display_name']
+        : (($reach['name'] ?? '') !== '' ? $reach['name'] : "Reach #$id");
 
     $ctx = _load_propose_context($db, $ed, $id);
 

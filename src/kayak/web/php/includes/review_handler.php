@@ -399,7 +399,7 @@ function _render_review_meta_table(array $cr, array $payload): void
        . ' (' . htmlspecialchars($cr['editor_status']) . ')</td></tr>';
     echo '<tr><td>Submitted</td><td>' . htmlspecialchars($cr['submitted_at']) . '</td></tr>';
     if (($cr['source_url'] ?? '') !== '') {
-        $src = (string)$cr['source_url'];
+        $src = $cr['source_url'];
         echo '<tr><td>Page</td><td><a href="' . htmlspecialchars($src) . '">'
            . htmlspecialchars($src) . '</a></td></tr>';
     }
@@ -414,7 +414,7 @@ function _render_review_meta_table(array $cr, array $payload): void
     }
     if (($cr['notes_to_maint'] ?? '') !== '') {
         echo '<tr><td>Notes</td><td><pre style="white-space:pre-wrap;margin:0">'
-           . htmlspecialchars((string)$cr['notes_to_maint']) . '</pre></td></tr>';
+           . htmlspecialchars($cr['notes_to_maint']) . '</pre></td></tr>';
     }
     echo '</table>';
 }
@@ -431,7 +431,7 @@ function _render_review_terminal_state(array $cr, ?array $applied, string $csrf)
     if (($cr['reviewer_note'] ?? '') !== '') {
         echo '<h3>Maintainer notes</h3>';
         echo '<pre style="white-space:pre-wrap;background:#f6f8fa;border:1px solid #e1e4e8;border-radius:4px;padding:.5rem">'
-           . htmlspecialchars((string)$cr['reviewer_note']) . '</pre>';
+           . htmlspecialchars($cr['reviewer_note']) . '</pre>';
     }
     if (($applied ?? []) !== []) {
         $applied_json = json_encode($applied, JSON_PRETTY_PRINT);
@@ -489,7 +489,7 @@ function _render_review_form(array $cr, array $payload, ?array $cur, string $csr
     if (($cr['reviewer_note'] ?? '') !== '') {
         echo '<p style="margin-top:.25rem;font-size:.8rem;color:var(--c-text-muted)">Earlier notes:</p>';
         echo '<pre style="white-space:pre-wrap;background:#f6f8fa;border:1px solid #e1e4e8;border-radius:4px;padding:.5rem;font-size:.8rem">'
-           . htmlspecialchars((string)$cr['reviewer_note']) . '</pre>';
+           . htmlspecialchars($cr['reviewer_note']) . '</pre>';
     }
     echo '<p style="margin-top:.5rem">';
     if ($cr['target_type'] === 'reach') {
