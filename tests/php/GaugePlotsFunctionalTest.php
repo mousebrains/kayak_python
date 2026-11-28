@@ -543,7 +543,7 @@ final class GaugePlotsFunctionalTest extends FunctionalTestCase
         $this->assertCount(4, $times);
         $this->assertCount(4, $values);
         // values are floats; times are sorted ascending (ORDER BY observed_at).
-        $this->assertContainsOnly('float', $values);
+        $this->assertContainsOnlyFloat($values);
         $sorted = $times;
         sort($sorted);
         $this->assertSame($sorted, $times);
