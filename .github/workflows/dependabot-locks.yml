@@ -1,16 +1,17 @@
 name: Dependabot lock export
 
-# Dependabot's uv ecosystem rewrites pyproject.toml and uv.lock, but not the two
-# locks exported from them (requirements-prod.lock, requirements-build.lock), so
-# a python-group PR fails CI's drift check until they are regenerated on its
-# branch. This does that with scripts/regen-locks.sh, the same script the drift
-# check runs, and pushes the result as one commit.
+# Dependabot's uv ecosystem rewrites pyproject.toml and uv.lock, but not the
+# files derived from them: the two exported locks (requirements-prod.lock,
+# requirements-build.lock) and the ruff/mypy revs in .pre-commit-config.yaml.
+# So a python-group PR fails CI until they are regenerated on its branch. This
+# does that with scripts/regen-locks.sh, the same script CI's drift check runs,
+# and pushes the result as one commit.
 #
 # Two jobs, so the token that can write never runs third-party code:
 #   regenerate  read-only token. Installs uv (astral-sh/setup-uv), resolves the
 #               build requirements from PyPI, and hands back a patch artifact.
 #   push        contents write. Uses only GitHub's own actions and git, and
-#               refuses a patch that touches anything but the two locks.
+#               refuses a patch that touches anything regen-locks.sh doesn't own.
 #
 # CI on the pushed commit waits for a maintainer to click "Approve workflows to
 # run" on the PR: GitHub holds pull_request runs caused by a GITHUB_TOKEN push
@@ -92,19 +93,19 @@ jobs:
         id: diff
         run: |
           # Anything else changed would mean the script misbehaved; stop.
-          other=$(git status --porcelain --untracked-files=all | grep -vE ' requirements-(prod|build)\.lock$' || true)
+          other=$(git status --porcelain --untracked-files=all | grep -vE ' (requirements-(prod|build)\.lock|\.pre-commit-config\.yaml)$' || true)
           if [ -n "$other" ]; then
-            echo "::error::regen-locks.sh changed files other than the two locks:"
+            echo "::error::regen-locks.sh changed files it doesn't own:"
             echo "$other"
             exit 1
           fi
-          git diff --binary -- requirements-prod.lock requirements-build.lock > "$RUNNER_TEMP/locks.patch"
+          git diff --binary -- requirements-prod.lock requirements-build.lock .pre-commit-config.yaml > "$RUNNER_TEMP/locks.patch"
           if [ -s "$RUNNER_TEMP/locks.patch" ]; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git diff --stat
           else
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Both exported locks already match; nothing to push."
+            echo "Everything derived from uv.lock already matches; nothing to push."
           fi
       - if: steps.diff.outputs.changed == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -140,11 +141,11 @@ jobs:
             exit 0
           fi
           # The patch came from a job that ran third-party code: apply it only
-          # if it touches nothing but the two locks.
+          # if it touches nothing but the files regen-locks.sh owns.
           touched=$(git apply --numstat "$PATCH" | cut -f3 | sort -u)
           for f in $touched; do
             case "$f" in
-              requirements-prod.lock | requirements-build.lock) ;;
+              requirements-prod.lock | requirements-build.lock | .pre-commit-config.yaml) ;;
               *)
                 echo "::error::the patch touches $f; refusing it"
                 exit 1
@@ -154,11 +155,12 @@ jobs:
           git apply "$PATCH"
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -q -F - -- requirements-prod.lock requirements-build.lock <<'MSG'
-          chore(deps): regenerate the exported locks [dependabot skip]
+              commit -q -F - -- requirements-prod.lock requirements-build.lock .pre-commit-config.yaml <<'MSG'
+          chore(deps): regenerate what derives from uv.lock [dependabot skip]
 
           Regenerated with scripts/regen-locks.sh by the Dependabot lock export
-          workflow, because Dependabot updates uv.lock but not these exports.
+          workflow, because Dependabot updates uv.lock but not the exported
+          locks or the pre-commit ruff/mypy revs.
           MSG
           # Not a force push: if the branch moved meanwhile, this fails and the
           # run for the new head takes over.
