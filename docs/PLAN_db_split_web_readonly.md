@@ -1,6 +1,6 @@
 # PLAN: split the editor tables out so the web tier can't write river data
 
-Status: **design, not started**. Written 2026-11-27 as part of the hardening
+Status: **design; spike items 1–2 done 2026-11-27 (results in §4)**, implementation not started. Written 2026-11-27 as part of the hardening
 review (branch `hardening/2026-11-27`), as phase C of the "wider separation":
 
 - A: PHP-FPM runs as a dedicated user, `kayak-web` (done, `521c434`).
@@ -94,7 +94,56 @@ access. However, the pipeline's long write transactions would block readers at
 commit, and readers would block the writer, so the 1-hour pipeline and web
 reads would contend. **Verdict:** not recommended.
 
-**Spike to run first** (half a day):
+**Spike results (2026-11-27, live host, 2 vCPU / 1.9 GB RAM, ext4):**
+
+| Measure | Result |
+|---|---|
+| `.backup` of the live 1.05 GB DB, right after a pipeline run, `ionice -c3 nice -n19` | **3.3 s** wall, 10 MB peak memory |
+| `PRAGMA quick_check` on the snapshot | `ok`, but **27.7 s**. Too slow to run on every publish; once a day is enough |
+| Atomic `mv` into place, then `?immutable=1` open | works (7,210,427 observations, newest 01:10 UTC) |
+| Memory available before / after | 1251 MB / 1268 MB, so no lasting pressure |
+| Page cache before / after | 917 MB / 1347 MB (+430 MB) |
+
+Caveats:
+1. **The 3.3 s is a best case.** The source was fully cached from the
+   pipeline run, and the 1 GB write went to the page cache, to reach disk
+   later. Each publish really writes about 1 GB to disk, roughly 24 GB a day
+   at the hourly cadence.
+2. **The snapshot crowds the page cache.** The extra +430 MB of cache is
+   reclaimable, but on this 1.9 GB host it competes with nginx, PHP-FPM and
+   the live DB for cache, so the first web requests after a publish may be
+   slower.
+3. **`.backup` copies the source's WAL mode.** A read-only open then left
+   stray `-shm`/`-wal` files next to it. The publish step must run
+   `PRAGMA journal_mode=DELETE` on the temporary copy before the `mv`, so no
+   reader ever needs `-shm`.
+
+Given (1) and (2), prefer a **reduced snapshot**: only the tables and columns
+PHP reads, built by `ATTACH` + `CREATE TABLE ... AS SELECT`, or by
+`VACUUM INTO` of a filtered copy. Alternatively, publish only when the
+pipeline actually wrote new rows. Measure the reduced size before deciding.
+
+PHP semantics (spike item 2), verified with PHP 8.4 / SQLite 3.46.1. Open the
+connection **read-write**, with only `main` marked read-only via the URI
+`file:<snapshot>?mode=ro&immutable=1` and `PDO::SQLITE_OPEN_READWRITE |
+SQLITE_OPEN_CREATE | SQLITE_OPEN_URI` (0x40). Then:
+- unqualified reads of river tables work;
+- `ATTACH` editor.db read-write works;
+- `BEGIN IMMEDIATE` plus an editor insert works (the `mail_quota_take()`
+  pattern), and so do PDO transactions;
+- a cross-DB join (editor row to river row) works;
+- a river read inside an editor transaction works;
+- **a write to a river table fails** ("attempt to write a readonly
+  database"), and the snapshot's sha256 is unchanged;
+- `PRAGMA journal_mode=WAL` on `main` silently stays `delete` with no error,
+  but `db.php` should target `ed` explicitly.
+
+**Pitfall found:** opening the whole connection with
+`SQLITE_OPEN_READONLY` makes attached databases read-only too, so every
+editor write fails. The read-only marking must be per database (URI
+`mode=ro`), never on the connection.
+
+**Spike to run first** (half a day; items 1 and 2 done, see above):
 1. Time `.backup` of the live DB to `/var/cache/kayak` and measure the I/O.
 2. Prove that PHP can open `?immutable=1` together with `ATTACH editor.db`
    read-write, and that `BEGIN IMMEDIATE` (used by `mail_quota_take()` and
