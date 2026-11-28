@@ -391,18 +391,6 @@ parameters:
 			path: src/kayak/web/php/includes/source_url.php
 
 		-
-			message: '#^Cannot access offset ''gauge_ft'' on mixed\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
-			path: src/kayak/web/php/includes/svg_plot_rating.php
-
-		-
-			message: '#^Cannot access offset ''primary_val'' on mixed\.$#'
-			identifier: offsetAccess.nonOffsetAccessible
-			count: 1
-			path: src/kayak/web/php/includes/svg_plot_rating.php
-
-		-
 			message: '#^Cannot cast mixed to float\.$#'
 			identifier: cast.double
 			count: 2
