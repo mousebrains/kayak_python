@@ -79,10 +79,18 @@ jobs:
           ini-values: pcov.enabled=1, pcov.directory=.
           tools: composer:v2
 
+      # Install exactly the biome package.json pins (Dependabot's npm group
+      # bumps it), so CI lints with the same version as `npm ci` and the
+      # pre-commit hook. A literal here sat at 2.5.0 while package.json moved
+      # to 2.5.15 and pre-commit stayed at 2.4.11; tests/test_dependency_pins.py
+      # guards against a literal coming back.
+      - name: Read biome version from package.json
+        id: biome
+        run: echo "version=$(jq -r '.devDependencies["@biomejs/biome"]' package.json)" >> "$GITHUB_OUTPUT"
       - name: Install biome
         uses: biomejs/setup-biome@4c91541eaada48f67d7dbd7833600ce162b68f51 # v2
         with:
-          version: 2.5.0
+          version: ${{ steps.biome.outputs.version }}
 
       - name: PHP syntax check
         run: |
@@ -94,7 +102,14 @@ jobs:
         run: biome check
 
       - name: Shell lint
-        run: shellcheck --severity=warning scripts/*.sh systemd/*.sh deploy/*.sh docs/one-offs/*.sh
+        # The runner's preinstalled shellcheck is whatever the image ships;
+        # pin the same release the pre-commit hook uses (shellcheck-py
+        # vX.Y.Z.N wraps shellcheck X.Y.Z). Guarded equal to the hook's rev by
+        # tests/test_dependency_pins.py.
+        run: |
+          pipx run --spec shellcheck-py==0.11.0.1 shellcheck --version
+          pipx run --spec shellcheck-py==0.11.0.1 shellcheck --severity=warning \
+            scripts/*.sh systemd/*.sh deploy/*.sh docs/one-offs/*.sh
 
       - name: PHPStan-level consistency
         run: scripts/check-phpstan-level.sh
@@ -203,7 +218,10 @@ jobs:
       # owns the lifecycle.
       - uses: actions/setup-node@v7
         with:
-          node-version: '22' # Active LTS until Apr 2027; matches plan's recommendation.
+          # Active LTS (Node's release schedule: 26 LTS 2026-10-28,
+          # maintenance 2027-10-20). 22 had been maintenance-only since
+          # 2025-10-21. Test-only: prod runs no Node.
+          node-version: '26'
           cache: 'npm'
       - name: Install JS test deps
         run: npm ci
@@ -270,7 +288,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.13", "3.14"]
+        python-version: ["3.13", "3.14", "3.15"]
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
@@ -367,6 +385,10 @@ jobs:
       - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Without this the action runs its own hard-coded default (8.24.3 in
+          # v3.0.0), two minors behind the pre-commit hook. Guarded equal to
+          # the hook's rev by tests/test_dependency_pins.py.
+          GITLEAKS_VERSION: "8.30.1"
 
   security-audit:
     name: pip-audit
@@ -379,29 +401,13 @@ jobs:
           cache: 'pip'
           cache-dependency-path: pyproject.toml
       - run: pip install pip-audit
-      # Ignore PYSEC-2026-89 / CVE-2025-69534 against markdown 3.10.2 —
-      # a DoS via unhandled AssertionError in html.parser.HTMLParser on
-      # malformed input. Two reasons to suppress:
-      #   1. kayak's only `import markdown` is at build time in
-      #      src/kayak/web/build/deploy.py, rendering DATASET_DIR/regression/*.md
-      #      → static HTML. That input is dataset-authored (kayak_data) but
-      #      PR-reviewed and rendered/validated at `levels validate-dataset`
-      #      (the deploy gate), which would surface a parser-crashing file
-      #      before prod — so no adversarial input reaches the library at
-      #      runtime, and the DoS surface is nil.
-      #   2. The OSV record has a malformed affected-range (introduced=0
-      #      with an empty closing event), so pip-audit treats every
-      #      markdown version as affected and reports "Fix Versions"
-      #      empty — even though the advisory body says 3.8.1 patched
-      #      it, and 3.10.2 is the current PyPI release.
-      # Revisit when the OSV record is amended or 3.10.x ships a patch.
-      - run: pip-audit --strict --ignore-vuln PYSEC-2026-89 .
+      - run: pip-audit --strict .
       # Also audit the hash-pinned PRODUCTION lockfile directly. The project-mode
       # audit above resolves deps fresh (latest satisfying pyproject bounds), so it
       # can stay green while requirements-prod.lock — what kayak-deploy actually
       # installs (PR #190) — keeps shipping a vulnerable pinned version. Audit the
-      # exact artifact that reaches prod. Same PYSEC-2026-89 suppression rationale.
-      - run: pip-audit -r requirements-prod.lock --require-hashes --disable-pip --strict --ignore-vuln PYSEC-2026-89
+      # exact artifact that reaches prod.
+      - run: pip-audit -r requirements-prod.lock --require-hashes --disable-pip --strict
 
   wheel-smoke:
     name: Wheel smoke (packaged-resource install)
