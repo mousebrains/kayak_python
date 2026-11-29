@@ -47,41 +47,28 @@ rclone lsf gdrive-crypt: --files-only    # names only, sortable
 
 ### Download a specific backup
 
+Into `/home/pat/restore`, not `/tmp`: on the host `/tmp` is a ~1 GB tmpfs and
+the decompressed DB is ~1 GB.
+
 ```bash
-mkdir -p /tmp/restore
-rclone copy gdrive-crypt:backup-YYYYMMDDTHHMMSSZ.db.gz /tmp/restore/
-gunzip -t /tmp/restore/backup-*.db.gz   # integrity check, won't decompress
-gunzip /tmp/restore/backup-*.db.gz
-sqlite3 /tmp/restore/backup-*.db "PRAGMA integrity_check;"
+install -d -m 700 /home/pat/restore   # private: the DB holds the editor PII
+rclone copy gdrive-crypt:backup-YYYYMMDDTHHMMSSZ.db.gz /home/pat/restore/
+gunzip -t /home/pat/restore/backup-*.db.gz   # integrity check, won't decompress
+gunzip -c /home/pat/restore/backup-YYYYMMDDTHHMMSSZ.db.gz > /home/pat/restore/restored.db
+sqlite3 /home/pat/restore/restored.db "PRAGMA integrity_check;"
 ```
 
-The `integrity_check` should return `ok`. If it does not, pick an older
-snapshot.
+The `integrity_check` should return `ok`; it takes about 50 s. If it does not,
+pick an older snapshot. Drilled 2026-11-28: fetch 9 s, decompress 5 s, check
+50 s, and a site rebuild from the restored DB produced the same 42 pages as
+live (`docs/drills.md`).
 
 ### Replace the live database
 
-Stop services first, replace, restart. Kayak runs nginx + php-fpm + a few
-systemd timers; stopping the timers prevents writes during swap.
-
-```bash
-sudo systemctl stop kayak-pipeline.timer kayak-decimate.timer \
-    kayak-audit-gauges.timer kayak-backup-weekly.timer kayak-backup-hourly.timer
-sudo systemctl stop php8.4-fpm   # or whichever php-fpm version (Debian 13 ships 8.4)
-
-# Move the live DB aside (don't delete — keeps a safety net)
-mv /home/pat/DB/kayak.db /home/pat/DB/kayak.db.pre-restore
-rm -f /home/pat/DB/kayak.db-wal /home/pat/DB/kayak.db-shm   # else the old WAL replays onto the restored DB
-
-cp /tmp/restore/backup-*.db /home/pat/DB/kayak.db
-chmod 660 /home/pat/DB/kayak.db   # no world access (editor emails/sessions); www-data reaches it via its ACL
-
-sudo systemctl start php8.4-fpm
-sudo systemctl start kayak-pipeline.timer kayak-decimate.timer \
-    kayak-audit-gauges.timer kayak-backup-weekly.timer kayak-backup-hourly.timer
-```
-
-Then `levels pipeline` once to rebuild the static HTML against the
-restored data.
+Follow `docs/operations.md` § Restore from step 2, with
+`/home/pat/restore/restored.db` as the restored DB. That procedure stops PHP-FPM
+and every writing timer, keeps the broken DB and its WAL as a safety net, and
+sets the restored file's permissions.
 
 ## Recover from a lost rclone config
 
