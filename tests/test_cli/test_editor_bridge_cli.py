@@ -4,10 +4,19 @@ from __future__ import annotations
 
 from argparse import Namespace
 
+import pytest
+
 from kayak.cli import editor_bridge as cli
 from kayak.config import KayakConfig
 from kayak.db.models import BridgeState, ChangeRequest, ChangeRequestBridge, ChangeTarget
 from kayak.editor_bridge.worker import RowOutcome
+
+
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
 
 
 def test_run_once_disabled_is_clean_noop(monkeypatch, capsys):

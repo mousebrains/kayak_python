@@ -12,6 +12,13 @@ from kayak.cli.export_editor import export_editor
 from kayak.db.models import ChangeRequest, ChangeStatus, ChangeTarget, EditHistory
 
 
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
+
+
 def _run(session, email: str, out: str | None = None) -> None:
     args = Namespace(email=email, out=out)
     with (

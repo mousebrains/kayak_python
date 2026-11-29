@@ -23,6 +23,13 @@ from kayak.db.models import (
 )
 
 
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
+
+
 def _run(session, email: str, yes: bool = False, anonymize: bool = False) -> None:
     args = Namespace(email=email, yes=yes, anonymize_history=anonymize)
     with (

@@ -15,6 +15,13 @@ from sqlalchemy.exc import IntegrityError
 from kayak.db.models import BridgeState, ChangeRequest, ChangeRequestBridge, ChangeTarget
 
 
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
+
+
 def _make_cr(session, editor_id: int, target_id: int = 42) -> ChangeRequest:
     cr = ChangeRequest(
         target_type=ChangeTarget.reach,

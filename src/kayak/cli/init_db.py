@@ -12,7 +12,7 @@ import logging
 
 from sqlalchemy import text
 
-from kayak.db.engine import get_engine
+from kayak.db.engine import get_editor_engine, get_engine, split_tables
 from kayak.db.models import Base
 
 logger = logging.getLogger(__name__)
@@ -26,12 +26,22 @@ def addArgs(subparsers: "argparse._SubParsersAction[argparse.ArgumentParser]") -
 
 
 def init_db(args: argparse.Namespace) -> None:
-    """Create database tables and stamp migrations (schema only)."""
+    """Create database tables and stamp migrations (schema only).
+
+    In split mode (``EDITOR_DATABASE_URL`` set) the river tables go to
+    ``DATABASE_URL``'s database and the editor tables to the editor database.
+    """
     engine = get_engine()
+    editor_engine = get_editor_engine()
+    river_tables, editor_tables = split_tables()
 
     if args.drop:
         print("Dropping all tables...")
-        Base.metadata.drop_all(engine)
+        if editor_engine is None:
+            Base.metadata.drop_all(engine)
+        else:
+            Base.metadata.drop_all(engine, tables=river_tables)
+            Base.metadata.drop_all(editor_engine, tables=editor_tables)
         # schema_migrations is raw DDL (migrate._ensure_tracking_table), not part
         # of Base.metadata, so drop_all leaves it behind. Drop it too -- otherwise
         # its stale rows make the freshly create_all'd schema look "already
@@ -41,7 +51,12 @@ def init_db(args: argparse.Namespace) -> None:
             conn.execute(text("DROP TABLE IF EXISTS schema_migrations"))
 
     print("Creating tables...")
-    Base.metadata.create_all(engine)
+    if editor_engine is None:
+        Base.metadata.create_all(engine)
+    else:
+        Base.metadata.create_all(engine, tables=river_tables)
+        Base.metadata.create_all(editor_engine, tables=editor_tables)
+        print(f"Split mode: {len(editor_tables)} editor tables in {editor_engine.url}.")
 
     # Stamping rule: only on a TRULY FRESH DB.
     #

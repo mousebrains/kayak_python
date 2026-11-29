@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
+from kayak.db.engine import editor_binds, split_tables
 from kayak.db.models import (
     Base,
     Editor,
@@ -20,9 +21,7 @@ from kayak.db.models import (
 )
 
 
-@pytest.fixture()
-def engine():
-    """Create a fresh in-memory SQLite engine per test."""
+def _memory_engine(tables=None):
     eng = create_engine("sqlite:///:memory:")
 
     @event.listens_for(eng, "connect")
@@ -31,13 +30,20 @@ def engine():
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
-    Base.metadata.create_all(eng)
+    Base.metadata.create_all(eng, tables=tables)
+    return eng
+
+
+@pytest.fixture()
+def engine():
+    """Create a fresh in-memory SQLite engine per test."""
+    eng = _memory_engine()
     yield eng
     eng.dispose()
 
 
 @pytest.fixture()
-def session(engine):
+def single_session(engine):
     """Provide a transactional session that rolls back after the test."""
     connection = engine.connect()
     transaction = connection.begin()
@@ -48,6 +54,49 @@ def session(engine):
     sess.close()
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture()
+def session(single_session):
+    """The default test session: one database, as without EDITOR_DATABASE_URL."""
+    return single_session
+
+
+@pytest.fixture()
+def split_session():
+    """A session in split mode (EDITOR_DATABASE_URL set): two databases.
+
+    The river database holds only the river tables and the editor one only the
+    editor tables, and the session routes between them with the same binds as
+    ``kayak.db.engine.get_session``. A statement sent to the wrong database
+    fails with "no such table" instead of quietly working.
+    """
+    river_tables, editor_tables = split_tables()
+    river, editor = _memory_engine(river_tables), _memory_engine(editor_tables)
+    river_conn, editor_conn = river.connect(), editor.connect()
+    river_tx, editor_tx = river_conn.begin(), editor_conn.begin()
+    sess = Session(
+        bind=river_conn, binds=editor_binds(editor_conn), join_transaction_mode="create_savepoint"
+    )
+
+    yield sess
+
+    sess.close()
+    for tx, conn, eng in ((river_tx, river_conn, river), (editor_tx, editor_conn, editor)):
+        tx.rollback()
+        conn.close()
+        eng.dispose()
+
+
+@pytest.fixture(params=["single", "split"])
+def both_modes_session(request):
+    """``session`` in each database layout. Editor tests use it as their session:
+
+    @pytest.fixture
+    def session(both_modes_session):
+        return both_modes_session
+    """
+    return request.getfixturevalue(f"{request.param}_session")
 
 
 @pytest.fixture()
