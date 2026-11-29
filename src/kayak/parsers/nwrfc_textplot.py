@@ -59,6 +59,9 @@ _HEADER_ROW_RE = re.compile(
     re.IGNORECASE,
 )
 _CELL_RE = re.compile(r"<td[^>]*>([^<]*)</td>")
+# A data row's opening: what a page has rows of even when its header row isn't
+# one _HEADER_ROW_RE recognises.
+_DATA_ROW_RE = re.compile(r"<tr>\s*<td[^>]*>\s*\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}\s*</td>")
 _ZONE_MARKER_RE = re.compile(r"\(\s*([A-Za-z]+)\s*\)")
 
 
@@ -103,7 +106,16 @@ class NWRFCTextPlotParser(BaseParser):
         if not value_dtypes:
             # No header row, or it named a column we don't map (already logged).
             # Refuse the page rather than let a zero-width row regex quietly
-            # match nothing.
+            # match nothing. A page with data rows but no header row we
+            # recognise (say NWRFC changed its markup) is an error too, or the
+            # gauge would just go stale with nothing in the log.
+            if _header_row(text) is None and (n := len(_DATA_ROW_RE.findall(text))):
+                logger.error(
+                    "textPlot page for %s: %d data rows but no header row recognised; "
+                    "storing nothing",
+                    self._extract_station(self.url),
+                    n,
+                )
             return []
 
         # Build the row regex: datetime + N value cells (one <td> each).
@@ -202,7 +214,9 @@ class NWRFCTextPlotParser(BaseParser):
         if m is None:
             return None
         zone = m.group(1).upper()
-        return zone if zone in TIMEZONE_OFFSETS else None
+        # Only real zone labels: TIMEZONE_OFFSETS also holds USBR's one-letter
+        # codes (P, M, ...), and "(P)" here would otherwise be read as one.
+        return zone if len(zone) >= 3 and zone in TIMEZONE_OFFSETS else None
 
     @staticmethod
     def _extract_station(url: str) -> str:
