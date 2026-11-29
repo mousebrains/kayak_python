@@ -243,17 +243,38 @@ setfacl -d -m u:kayak-web:rw /home/pat/DB-web
 setfacl -d -m u:pat:rw /home/pat/DB-web
 ```
 
+Every `levels` below is the active release's, `$L`: a non-interactive shell has
+no `levels` on its PATH, and this pins the engine prod runs.
+
 **Rehearse on a backup copy first**, the way drill 1 in `docs/drills.md` does:
-decompress the newest hourly backup into a private scratch directory, then run
-`DATABASE_URL=sqlite:///<scratch>/kayak.db levels split-editor-db --editor-db
-<scratch>/editor.db`. Check the per-table counts, run `--undo`, check again, and
-delete the scratch directory.
 
 ```bash
-# 1. Stop every writer: docs/operations.md § Restore, step 2.
+R=$(readlink -f /opt/kayak/current); L="$R/venv/bin/levels"
+install -d -m 700 /home/pat/restore
+S=$(mktemp -d /home/pat/restore/rehearse.XXXX)
+gunzip -c "$(ls -1t /home/pat/backups/hourly-*.db.gz | head -1)" > "$S/kayak.db"
+DATABASE_URL="sqlite:///$S/kayak.db" "$L" split-editor-db --editor-db "$S/editor.db"
+DATABASE_URL="sqlite:///$S/kayak.db" "$L" split-editor-db --editor-db "$S/editor.db" --undo
+rm -rf "$S"
+```
+
+Check that the two runs report the same per-table counts.
+
+```bash
+# 1. Stop every writer (as § Restore, step 2). /home/pat/restore must exist
+#    first: without it the list below is never written, `systemctl stop` gets no
+#    units, and every timer keeps running through the split.
+R=$(readlink -f /opt/kayak/current); L="$R/venv/bin/levels"
+install -d -m 700 /home/pat/restore
+systemctl list-timers 'kayak-*' --no-legend | awk '{print $NF}' > /home/pat/restore/active-timers
+cat /home/pat/restore/active-timers      # the services the active timers start; empty means stop here
+sudo systemctl stop $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
+sudo systemctl stop kayak-pipeline.service kayak-editor-bridge-run.service \
+    kayak-backup-hourly.service kayak-decimate.service
+sudo systemctl stop php8.4-fpm
+systemctl list-units 'kayak-*.service' --state=active --no-legend   # must print nothing
 
 # 2. Back up, on /home (a ~1 GB tmpfs /tmp can't hold it).
-install -d -m 700 /home/pat/restore
 sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y%m%dT%H%M%SZ).db"
 
 # 3. Move the editor tables. The dry run reports the counts; the real run
@@ -262,8 +283,10 @@ sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y
 #    It refuses to overwrite an existing editor.db: after a rollback, remove the
 #    old one first (--undo already copied its rows back into kayak.db):
 #    rm -f /home/pat/DB-web/editor.db /home/pat/DB-web/editor.db-wal /home/pat/DB-web/editor.db-shm
-levels split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
-levels split-editor-db --editor-db /home/pat/DB-web/editor.db
+#    The dry run doesn't name the river DB, so check which one $L opens first.
+"$L" emit-config --dry-run | grep '"database_path"'   # expect /home/pat/DB/kayak.db
+"$L" split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
+"$L" split-editor-db --editor-db /home/pat/DB-web/editor.db
 #    SQLite created editor.db 0644, and under a default ACL those group bits
 #    become the mask, so the inherited kayak-web:rw only reads. Set it outright
 #    (that recomputes the mask); new sidecars copy the file's mode from here on.
@@ -275,8 +298,8 @@ getfacl -p /home/pat/DB-web/editor.db | grep -q '^user:kayak-web:rw-$' && echo "
 #      WEB_DB_PATH=/var/cache/kayak/web/web.db
 #      EDITOR_DATABASE_URL=sqlite:////home/pat/DB-web/editor.db
 set -a; . /etc/kayak/env; set +a
-levels publish-web-db
-levels emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
+"$L" publish-web-db
+"$L" emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
 
 # 5. Take away PHP's access to the river DB: the point of the split. Remove
 #    kayak-web's entries on kayak.db and its sidecars, and the DB directory's own
@@ -294,7 +317,7 @@ find /home/pat/DB -user kayak-web          # must print nothing; else, with ever
 chmod o-rwx /home/pat/DB
 getfacl -p /home/pat/DB /home/pat/DB/kayak.db | grep -E 'kayak-web|www-data'   # must print nothing
 stat -c '%A' /home/pat/DB                  # must end in ---
-levels validate-config   # the split paths sit inside the sandboxed dirs
+"$L" validate-config   # the split paths sit inside the sandboxed dirs
 
 # 6. Restart PHP and the timers that were active; then check an editor sign-in,
 #    a review page and a gauge page, and that `scripts/health-check.sh` reports
@@ -303,14 +326,20 @@ sudo systemctl start php8.4-fpm
 sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
 
 # 7. After a clean week, drop the leftovers (zeroing their pages):
-levels split-editor-db --editor-db /home/pat/DB-web/editor.db --drop-migrated
+"$L" split-editor-db --editor-db /home/pat/DB-web/editor.db --drop-migrated
 ```
+
+After the switch, a `levels` you run by hand sees the two settings only if
+the shell has them: `set -a; . /etc/kayak/env; set +a` first. Without it, a
+command that touches the editor tables fails with "no such table", because
+kayak.db holds them only as `zz_migrated_*`. The units are fine: every one
+loads `/etc/kayak/env`.
 
 **Rollback** at any point before step 7: stop every writer, give `kayak-web` back
 its ACL entries on `/home/pat/DB` (`setfacl -m u:kayak-web:rwx -d -m
 u:kayak-web:rw /home/pat/DB` and `setfacl -m u:kayak-web:rw
 /home/pat/DB/kayak.db*`), run
-`levels split-editor-db --editor-db /home/pat/DB-web/editor.db --undo`, which
+`"$L" split-editor-db --editor-db /home/pat/DB-web/editor.db --undo`, which
 copies `editor.db`'s current rows back (nothing written since the switch is
 lost), remove the two lines from `/etc/kayak/env`, re-run the `emit-config`
 line from step 4, and restart. Delete `editor.db` once the rollback has run
