@@ -123,8 +123,11 @@ in `docs/drills.md`.
 
 - **Hourly local:** `/home/pat/backups/hourly-*.db.gz` (12 newest).
   Filename is the UTC second-resolution timestamp.
-- **Weekly local:** `/home/pat/backups/backup-*.db.gz` (4-copy
-  retention: newest plus positions 1/3/5 in the sorted list).
+- **Weekly local:** `/home/pat/backups/backup-*.db.gz` (the newest 4, about a
+  month).
+- **Split mode** (separation C) adds the same two sets for `editor.db`:
+  `editor-hourly-*.db.gz` and `editor-backup-*.db.gz`, and the off-site job
+  ships the newest weekly one.
 - **Weekly off-site:** Google Drive at `gdrive-crypt:` (rclone-encrypted;
   26-copy retention — ~6 months at one per week). See
   `docs/offsite-backup.md` for the rclone config and recovery procedure.
@@ -155,11 +158,13 @@ sqlite3 /home/pat/restore/restored.db 'PRAGMA integrity_check;'   # expect: ok (
 
 # 2. Note which kayak timers are active, then stop every writer: the timers and
 #    any running service, and PHP-FPM. Static pages stay up; PHP pages fail until 5.
+#    The check lists "activating" too: every kayak service is a oneshot, which is
+#    "activating", not "active", while it runs.
 systemctl list-timers 'kayak-*' --no-legend | awk '{print $NF}' > /home/pat/restore/active-timers
 sudo systemctl stop $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
-sudo systemctl stop kayak-pipeline.service kayak-editor-bridge-run.service \
-    kayak-backup-hourly.service kayak-decimate.service
+sudo systemctl stop 'kayak-*.service'
 sudo systemctl stop php8.4-fpm
+systemctl list-units 'kayak-*.service' --state=active,activating,deactivating,reloading --no-legend   # must print nothing
 
 # 3. Move the broken DB aside, WAL and all, so the rollback path stays open.
 STAMP=$(date -u +%Y%m%dT%H%M%SZ)
@@ -184,6 +189,13 @@ sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timer
 sudo systemctl start kayak-pipeline.service
 sudo journalctl -u kayak-pipeline --since '5 minutes ago' -n 40 --no-pager
 ```
+
+**In split mode** (separation C, after the switch below) three things differ.
+PHP writes `editor.db`, not `kayak.db`, so step 4 must **not** grant `kayak-web`
+anything on `kayak.db` (it reads the snapshot); restore `editor.db` the same
+way from `editor-hourly-*` or `editor-backup-*` if it is the one that broke.
+And publish the snapshot before step 5's restart, so PHP doesn't serve the
+broken data meanwhile: `set -a; . /etc/kayak/env; set +a; "$L" publish-web-db`.
 
 Rows written after the backup are lost: up to an hour of observations (the
 next pipeline run refetches most of them) and any editor activity in that
@@ -244,7 +256,14 @@ setfacl -d -m u:pat:rw /home/pat/DB-web
 ```
 
 Every `levels` below is the active release's, `$L`: a non-interactive shell has
-no `levels` on its PATH, and this pins the engine prod runs.
+no `levels` on its PATH, and this pins the engine prod runs. Check first that
+the release carries the fix the first run needed (#273); without it every
+database page 503s the moment PHP restarts in split mode:
+
+```bash
+R=$(readlink -f /opt/kayak/current); L="$R/venv/bin/levels"
+grep -q 'writable by this process' "$R/php/includes/db.php" && echo "ok: release has #273"
+```
 
 **Rehearse on a backup copy first**, the way drill 1 in `docs/drills.md` does:
 
@@ -269,10 +288,10 @@ install -d -m 700 /home/pat/restore
 systemctl list-timers 'kayak-*' --no-legend | awk '{print $NF}' > /home/pat/restore/active-timers
 cat /home/pat/restore/active-timers      # the services the active timers start; empty means stop here
 sudo systemctl stop $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
-sudo systemctl stop kayak-pipeline.service kayak-editor-bridge-run.service \
-    kayak-backup-hourly.service kayak-decimate.service
+sudo systemctl stop 'kayak-*.service'    # a run already going (retention, the bridge, ...)
 sudo systemctl stop php8.4-fpm
-systemctl list-units 'kayak-*.service' --state=active --no-legend   # must print nothing
+#    Every kayak service is a oneshot, "activating" (not "active") while it runs:
+systemctl list-units 'kayak-*.service' --state=active,activating,deactivating,reloading --no-legend   # must print nothing
 
 # 2. Back up, on /home (a ~1 GB tmpfs /tmp can't hold it).
 sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y%m%dT%H%M%SZ).db"
@@ -284,6 +303,9 @@ sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y
 #    old one first (--undo already copied its rows back into kayak.db):
 #    rm -f /home/pat/DB-web/editor.db /home/pat/DB-web/editor.db-wal /home/pat/DB-web/editor.db-shm
 #    The dry run doesn't name the river DB, so check which one $L opens first.
+#    The move is two commits (editor.db, then kayak.db), so a crash between them
+#    leaves kayak.db untouched; it stamps editor.db with a token that --undo and
+#    --drop-migrated check, so neither accepts another editor.db.
 "$L" emit-config --dry-run | grep '"database_path"'   # expect /home/pat/DB/kayak.db
 "$L" split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
 "$L" split-editor-db --editor-db /home/pat/DB-web/editor.db
@@ -299,6 +321,7 @@ getfacl -p /home/pat/DB-web/editor.db | grep -q '^user:kayak-web:rw-$' && echo "
 #      EDITOR_DATABASE_URL=sqlite:////home/pat/DB-web/editor.db
 set -a; . /etc/kayak/env; set +a
 "$L" publish-web-db
+"$L" emit-config --dry-run | grep -c '"editor_database_path"'   # must print 1
 "$L" emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
 
 # 5. Take away PHP's access to the river DB: the point of the split. Remove
@@ -319,10 +342,12 @@ getfacl -p /home/pat/DB /home/pat/DB/kayak.db | grep -E 'kayak-web|www-data'   #
 stat -c '%A' /home/pat/DB                  # must end in ---
 "$L" validate-config   # the split paths sit inside the sandboxed dirs
 
-# 6. Restart PHP and the timers that were active; then check an editor sign-in,
-#    a review page and a gauge page, and that `scripts/health-check.sh` reports
-#    "web snapshot fresh".
+# 6. Restart PHP; check a database page answers before going further (a 503 here
+#    means roll back now, below). Then restart the timers that were active, and
+#    check an editor sign-in, a review page, and that `scripts/health-check.sh`
+#    reports "web snapshot fresh".
 sudo systemctl start php8.4-fpm
+curl -s -o /dev/null -w '%{http_code}\n' 'https://levels.wkcc.org/gauge.php?h=3J'   # must be 200
 sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
 
 # 7. After a clean week, drop the leftovers (zeroing their pages):
@@ -335,15 +360,51 @@ command that touches the editor tables fails with "no such table", because
 kayak.db holds them only as `zz_migrated_*`. The units are fine: every one
 loads `/etc/kayak/env`.
 
-**Rollback** at any point before step 7: stop every writer, give `kayak-web` back
-its ACL entries on `/home/pat/DB` (`setfacl -m u:kayak-web:rwx -d -m
-u:kayak-web:rw /home/pat/DB` and `setfacl -m u:kayak-web:rw
-/home/pat/DB/kayak.db*`), run
-`"$L" split-editor-db --editor-db /home/pat/DB-web/editor.db --undo`, which
-copies `editor.db`'s current rows back (nothing written since the switch is
-lost), remove the two lines from `/etc/kayak/env`, re-run the `emit-config`
-line from step 4, and restart. Delete `editor.db` once the rollback has run
-cleanly.
+**Rollback** at any point before step 7. Do it in a **new shell**: the one that
+ran step 4 still exports both settings, and removing them from the file doesn't
+unset them, so its emit-config would keep PHP in split mode. (emit-config now
+refuses a split config for an unsplit kayak.db, but start clean.)
+
+```bash
+R=$(readlink -f /opt/kayak/current); L="$R/venv/bin/levels"
+unset WEB_DB_PATH EDITOR_DATABASE_URL
+
+# a. Stop every writer. Keep step 1's active-timers list: rewritten now, with the
+#    timers already stopped, it would come out empty, and step e restart nothing.
+sudo systemctl stop $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
+sudo systemctl stop 'kayak-*.service' php8.4-fpm
+systemctl list-units 'kayak-*.service' --state=active,activating,deactivating,reloading --no-legend   # must print nothing
+
+# b. Copy editor.db's current rows back into kayak.db (nothing written since the
+#    switch is lost). Refused unless it is this split's editor.db.
+"$L" split-editor-db --editor-db /home/pat/DB-web/editor.db --undo
+
+# c. One database again: remove the two lines from /etc/kayak/env (sudo), then
+grep -E '^(WEB_DB_PATH|EDITOR_DATABASE_URL)=' /etc/kayak/env   # must print nothing
+"$L" emit-config --dry-run | grep -c '"editor_database_path"'  # must print 0
+"$L" emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
+
+# d. Give kayak-web back the river DB, as SETUP.md grants it. (Step 5's
+#    chmod o-rwx needs no undo: kayak-web's access is its ACL entry.)
+setfacl -m u:kayak-web:rwx /home/pat/DB
+setfacl -d -m u:kayak-web:rw /home/pat/DB
+setfacl -m u:kayak-web:rw /home/pat/DB/kayak.db*
+
+# e. Restart, and check a sign-in and a gauge page.
+sudo systemctl start php8.4-fpm
+curl -s -o /dev/null -w '%{http_code}\n' 'https://levels.wkcc.org/gauge.php?h=3J'   # must be 200
+sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
+
+# f. Once that has run cleanly, remove what the split left: editor.db with its
+#    sidecars (a stale -wal beside a new editor.db is SQLite's mismatched-WAL
+#    corruption case), the editor backups (PII), and the snapshot.
+rm -f /home/pat/DB-web/editor.db /home/pat/DB-web/editor.db-wal /home/pat/DB-web/editor.db-shm
+rm -f /home/pat/backups/editor-hourly-*.db.gz /home/pat/backups/editor-backup-*.db.gz
+rm -f /var/cache/kayak/web/web.db
+```
+
+The off-site `editor-backup-*` copies age out on their own: the off-site job
+prunes them to `KAYAK_OFFSITE_KEEP` every week, new copy or not.
 
 ## Recovering from a partial `@no_transaction` migration
 
@@ -630,9 +691,12 @@ into the root-owned installer wrapper. The sudoers grant at
 `pat ALL=(root) NOPASSWD: /usr/local/sbin/kayak-install-runtime-config`
 — never the pat-writable venv `levels` binary (the old
 `sudo levels emit-config` grant was a pat→root RCE; review-3 R1.5).
-Manual refresh uses the same pipeline:
+Manual refresh uses the same pipeline, with `/etc/kayak/env` exported first so
+emit-config sees what the units see (in split mode it needs `WEB_DB_PATH` and
+`EDITOR_DATABASE_URL`, and refuses a config that contradicts kayak.db):
 
 ```bash
+set -a; . /etc/kayak/env; set +a
 /home/pat/.venv/bin/levels emit-config --dry-run \
     | sudo -n /usr/local/sbin/kayak-install-runtime-config
 ```

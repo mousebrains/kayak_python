@@ -11,10 +11,15 @@ in place:
 3. The editor tables (:data:`~kayak.db.models.EDITOR_TABLES`) are dropped from
    the copy, along with any ``zz_migrated_*`` leftovers of the split, with
    ``secure_delete`` on so the pages they free are zeroed. The web tier's river
-   file therefore carries no editor data through SQL. Stale bytes from rows the
-   live DB deleted earlier can survive in free space, as in any SQLite copy; that
-   doesn't widen access, because the web tier also reads ``editor.db`` by design,
-   and the file is created 0640 so no other local user can read it.
+   file therefore carries no editor data through SQL. Bytes of rows the live DB
+   deleted earlier can survive in its free pages, which the copy carries over,
+   so purged editor rows (expired sessions, say) can be readable in the
+   snapshot's raw bytes; they are *not* in editor.db, so this is more than the
+   web tier otherwise sees. It is the same data PHP could read in kayak.db before
+   the split, and the file is 0640. If the host's SQLite defaults
+   ``secure_delete`` on (unverified), a delete zeroed the bytes in the first
+   place. After the split, editor deletes happen in editor.db, so kayak.db
+   gains no new ones.
 4. The copy is fsynced and renamed over the snapshot in one step, so a reader
    sees either the old file or the new one. Requests already open keep reading
    the old inode until they finish.
