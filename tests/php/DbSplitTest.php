@@ -112,6 +112,15 @@ final class DbSplitTest extends TestCase
         $this->assertFileDoesNotExist($this->editor());
     }
 
+    public function testAnUnwritableEditorDbFailsClosed(): void
+    {
+        // SQLite would attach it read-only: pages load, every editor write fails.
+        chmod($this->editor(), 0440);
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('editor database');
+        kayak_open_db($this->river(), $this->editor());
+    }
+
     public function testAMissingSnapshotIsRefusedNotCreated(): void
     {
         unlink($this->river());
