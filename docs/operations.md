@@ -195,7 +195,10 @@ to undo, repeat steps 2–5 moving them back over `kayak.db`. Delete them, and
 ## Splitting the editor tables out (separation C)
 
 Stage 4 of `docs/PLAN_db_split_web_readonly.md`: after it, PHP reads river
-data from a read-only snapshot and can write only `editor.db`. Not yet run.
+data from a read-only snapshot and can write only `editor.db`. First run
+2026-11-28 and rolled back after ~5 minutes of 503s on database-backed PHP pages:
+the release's `db.php` opened `file:` URIs, which PHP refuses under
+`open_basedir` (PLAN §5, "3b corrected"). Needs a release with that fix.
 Everything below ships in the engine: `levels publish-web-db`, split mode,
 `levels split-editor-db`, the unit grants and PHP-FPM `open_basedir` entries for
 `HostConfig.web_db_dir` (`/var/cache/kayak/web`) and `editor_db_dir`
@@ -256,6 +259,9 @@ sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y
 # 3. Move the editor tables. The dry run reports the counts; the real run
 #    verifies every row before renaming the originals to zz_migrated_*.
 #    /home/pat/DB-web comes from the host preparation above, ACLs and all.
+#    It refuses to overwrite an existing editor.db: after a rollback, remove the
+#    old one first (--undo already copied its rows back into kayak.db):
+#    rm -f /home/pat/DB-web/editor.db /home/pat/DB-web/editor.db-wal /home/pat/DB-web/editor.db-shm
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db
 #    SQLite created editor.db 0644, and under a default ACL those group bits

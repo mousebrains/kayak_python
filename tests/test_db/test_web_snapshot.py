@@ -79,10 +79,13 @@ def test_snapshot_needs_no_wal_or_shm_and_is_not_world_readable(source: Path, de
     for suffix in ("-wal", "-shm", "-journal"):
         assert not dest.with_name(dest.name + suffix).exists()
     assert stat.S_IMODE(dest.stat().st_mode) == 0o640
-    # An immutable read-only open (how PHP will open it) leaves nothing behind.
-    con = sqlite3.connect(f"file:{dest}?mode=ro&immutable=1", uri=True)
+    # PHP opens it by plain path (no URI: pdo_sqlite refuses URIs under
+    # open_basedir), as a file it can't write. That read leaves nothing behind.
+    dest.chmod(0o440)
+    con = sqlite3.connect(dest)
     con.execute("SELECT count(*) FROM state").fetchone()
     con.close()
+    dest.chmod(0o640)
     assert sorted(p.name for p in dest.parent.iterdir() if not p.name.startswith(".")) == ["web.db"]
 
 

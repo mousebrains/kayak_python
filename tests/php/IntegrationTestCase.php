@@ -102,6 +102,9 @@ abstract class IntegrationTestCase extends TestCase
                     "`levels publish-web-db` failed (rc=$rc): " . implode("\n", $publishOut)
                 );
             }
+            // Read-only to the server, as the host's grants make it to
+            // kayak-web: split mode refuses a snapshot it could write.
+            chmod($snapshot, 0440);
         }
 
         // 2. Spawn `php -S 127.0.0.1:0 -t <docroot>` with the env vars PHP
@@ -179,7 +182,16 @@ abstract class IntegrationTestCase extends TestCase
             1 => ['pipe', 'w'],  // stdout
             2 => ['pipe', 'w'],  // stderr — `php -S` writes its "listening on" line here
         ];
-        $cmd = ['php', '-S', '127.0.0.1:0', '-t', $docroot];
+        // Under open_basedir, as PHP-FPM runs in production (kayak-fpm-pool.conf):
+        // the temp dir holds the DBs, snapshot, config and mail dump, and the
+        // docroot's symlinks resolve into the repo. The first split-mode release
+        // passed every test without this and failed on its first real request.
+        $openBasedir = implode(':', array_unique(array_filter([
+            realpath(sys_get_temp_dir()),
+            realpath($repoRoot),
+            realpath($docroot),
+        ])));
+        $cmd = ['php', '-d', 'open_basedir=' . $openBasedir, '-S', '127.0.0.1:0', '-t', $docroot];
         $proc = proc_open($cmd, $descriptorspec, $pipes, $repoRoot, $env);
         if (!is_resource($proc)) {
             throw new RuntimeException('Failed to spawn php -S test server');
