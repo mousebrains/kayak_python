@@ -33,7 +33,9 @@ ProtectHome=read-only
 # KAYAK_BACKUP_DIR lockstep (PR #189 review P2): if /etc/kayak/env moves the
 # backup dir, this sandbox allowlist must move WITH it or systemd denies the
 # write. The Batch 4C unit renderer generates both from one host config.
-ReadWritePaths=/home/pat/DB /home/pat/backups
+# -/home/pat/DB-web: split mode's editor.db (HostConfig.editor_db_dir's default;
+# the backup checkpoints its WAL). The "-" skips it until the split.
+ReadWritePaths=/home/pat/DB /home/pat/backups -/home/pat/DB-web
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

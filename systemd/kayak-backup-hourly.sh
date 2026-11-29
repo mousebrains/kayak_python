@@ -73,3 +73,29 @@ for i in "${!backups[@]}"; do
 done
 
 echo "Hourly backups retained: $(ls -1 "$BACKUP_DIR"/hourly-[0-9]*T[0-9]*Z.db.gz 2>/dev/null | wc -l)"
+
+# Split mode (separation C, docs/PLAN_db_split_web_readonly.md): the editor
+# tables (accounts, sessions, proposals) live in their own editor.db, outside
+# kayak.db, so back that up too. Nothing to do while EDITOR_DATABASE_URL is unset;
+# set but missing is an error, since then the editor data has no backup.
+if [[ -n "${EDITOR_DATABASE_URL:-}" ]]; then
+    EDB="${EDITOR_DATABASE_URL#sqlite:///}"
+    if [[ ! -f "$EDB" ]]; then
+        echo "Error: editor database not found at $EDB (EDITOR_DATABASE_URL)" >&2
+        exit 1
+    fi
+    EDEST="$BACKUP_DIR/editor-hourly-$STAMP.db"
+    rm -f "$BACKUP_DIR"/editor-hourly-[0-9]*T[0-9]*Z.db
+    sqlite3 "$EDB" 'PRAGMA wal_checkpoint(TRUNCATE);' >/dev/null
+    sqlite3 "$EDB" ".backup $EDEST"
+    gzip -4 "$EDEST"
+    echo "Backed up the editor database to $EDEST.gz ($(du -h "$EDEST.gz" | cut -f1))"
+    mapfile -t ebackups < <(ls -1r "$BACKUP_DIR"/editor-hourly-[0-9]*T[0-9]*Z.db.gz 2>/dev/null)
+    for i in "${!ebackups[@]}"; do
+        if (( i >= KEEP )); then
+            echo "Removing old editor backup: $(basename "${ebackups[$i]}")"
+            rm -f "${ebackups[$i]}"
+        fi
+    done
+    echo "Editor hourly backups retained: $(ls -1 "$BACKUP_DIR"/editor-hourly-[0-9]*T[0-9]*Z.db.gz 2>/dev/null | wc -l)"
+fi

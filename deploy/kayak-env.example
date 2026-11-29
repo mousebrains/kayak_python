@@ -20,6 +20,13 @@
 KAYAK_HOME=/home/pat
 SITE_URL=https://levels.wkcc.org
 
+# Separation C (docs/PLAN_db_split_web_readonly.md; runbook in docs/operations.md
+# § "Splitting the editor tables out"). Set both only at that switchover, in this
+# file, so the pipeline, the health check and kayak-deploy all see them. They must
+# sit in host.yaml's web_db_dir / editor_db_dir, which is all the sandboxes grant.
+# WEB_DB_PATH=/var/cache/kayak/web/web.db
+# EDITOR_DATABASE_URL=sqlite:////home/pat/DB-web/editor.db
+
 # --- Typed host config (S7/S8, Batch 4) ------------------------------------
 # The schema of record for non-secret host shape (status-page knobs, backup
 # policy) is kayak.host.HostConfig, read from /etc/kayak/host.yaml (override

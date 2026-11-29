@@ -26,10 +26,14 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+from typing import TYPE_CHECKING
 
 from pydantic import AliasChoices, ValidationError
 
 from kayak.config import KayakConfig, require_explicit_site_url_for_publishable_dataset
+
+if TYPE_CHECKING:
+    from kayak.host import HostConfig
 
 # Env-var names matching one of these prefixes are checked against the
 # allowlist. Prefix-only matching was rejected because ``OUTPUT_FORMAT``
@@ -160,6 +164,53 @@ def _backup_env_knob_errors() -> list[str]:
     return []
 
 
+def _split_path_errors(cfg: KayakConfig, host: HostConfig) -> list[str]:
+    """WEB_DB_PATH and EDITOR_DATABASE_URL must sit in host.yaml's directories.
+
+    Separation C (docs/PLAN_db_split_web_readonly.md): the renderers grant the
+    units, and PHP-FPM's open_basedir, exactly ``web_db_dir`` and
+    ``editor_db_dir``, so a file anywhere else would be refused at runtime by the
+    sandbox. Catch it at deploy time instead.
+    """
+    from pathlib import PurePosixPath
+
+    errors = []
+    if cfg.web_db_path is not None and str(cfg.web_db_path.parent) != host.web_db_dir:
+        errors.append(
+            f"WEB_DB_PATH={cfg.web_db_path} is not in host.yaml's web_db_dir ({host.web_db_dir})"
+        )
+    if cfg.editor_database_url is not None:
+        editor = PurePosixPath(cfg.editor_database_url.removeprefix("sqlite:///"))
+        if str(editor.parent) != host.editor_db_dir:
+            errors.append(
+                f"EDITOR_DATABASE_URL's file {editor} is not in host.yaml's editor_db_dir "
+                f"({host.editor_db_dir})"
+            )
+    return errors
+
+
+def _validate_host(cfg: KayakConfig) -> None:
+    """Exit non-zero on a malformed host.yaml, or split paths outside its dirs."""
+    # Typed host config (S7): a malformed /etc/kayak/host.yaml must be a
+    # clean deploy-gate failure here — its consumers load it lazily (a bad
+    # file otherwise only surfaces when `levels status` runs; PR #189 P2).
+    from kayak.host import load_host_config
+
+    try:
+        host = load_host_config()
+    except ValueError as e:
+        print("ERROR: host config validation failed", file=sys.stderr)
+        print(f"  {e}", file=sys.stderr)
+        sys.exit(1)
+
+    split_errors = _split_path_errors(cfg, host)
+    if split_errors:
+        print("ERROR: split-mode paths outside the sandboxed directories", file=sys.stderr)
+        for err in split_errors:
+            print(f"  {err}", file=sys.stderr)
+        sys.exit(1)
+
+
 def validate_config(args: argparse.Namespace) -> None:
     try:
         cfg = KayakConfig()
@@ -178,17 +229,7 @@ def validate_config(args: argparse.Namespace) -> None:
             print(err, file=sys.stderr)
         sys.exit(1)
 
-    # Typed host config (S7): a malformed /etc/kayak/host.yaml must be a
-    # clean deploy-gate failure here — its consumers load it lazily (a bad
-    # file otherwise only surfaces when `levels status` runs; PR #189 P2).
-    from kayak.host import load_host_config
-
-    try:
-        load_host_config()
-    except ValueError as e:
-        print("ERROR: host config validation failed", file=sys.stderr)
-        print(f"  {e}", file=sys.stderr)
-        sys.exit(1)
+    _validate_host(cfg)
 
     # Backup env knobs (S8): the shell scripts consume these from
     # /etc/kayak/env, so validate their VALUES here with the same invariants

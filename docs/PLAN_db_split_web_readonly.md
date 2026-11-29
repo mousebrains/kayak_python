@@ -292,6 +292,13 @@ Each stage is its own PR, and nothing changes on prod until stage 4.
    - Widen the units' `ReadWritePaths`: every `kayak-*` unit runs
      `ProtectSystem=strict`, so the pipeline can't yet write the snapshot
      directory, nor the editor units `DB-web/`. Back up `editor.db` too.
+     **Built** (the host-prep PR): `HostConfig.web_db_dir` and `editor_db_dir`
+     drive the unit grants (with systemd's `-` prefix, so they're harmless
+     before the split) and PHP-FPM's `open_basedir`, which also had to list
+     both; the hourly, weekly and off-site backups cover `editor.db`; and
+     `validate-config` checks that the two settings sit inside those dirs.
+     So the directories live in `HostConfig` after all, while the two settings
+     themselves stay in `/etc/kayak/env`.
    - Create `/var/cache/kayak/web/` and `DB-web/`, with the ACLs of §3,
      removing `kayak-web`'s write on `/home/pat/DB` and its default ACL.
    - Show the snapshot's age on the status page.

@@ -75,7 +75,8 @@ class TestRenderFpmOpenBasedir:
         out = render_fpm_open_basedir(_cutover())
         assert out == (
             "php_admin_value[open_basedir] = "
-            "/var/cache/kayak/docroot:/home/pat/var:/home/pat/DB:/home/pat/logs:"
+            "/var/cache/kayak/docroot:/home/pat/var:/home/pat/DB:"
+            "/var/cache/kayak/web:/home/pat/DB-web:/home/pat/logs:"
             "/etc/kayak/runtime-config.json:/opt/kayak/releases\n"
         )
 
@@ -93,7 +94,8 @@ class TestRenderFpmOpenBasedir:
 
     def test_service_home_flows_through(self) -> None:
         out = render_fpm_open_basedir(HostConfig(service_home="/srv/kayak"))
-        assert "/srv/kayak/var:/srv/kayak/DB:/srv/kayak/logs" in out
+        assert "/srv/kayak/var:/srv/kayak/DB:" in out
+        assert ":/srv/kayak/logs:" in out
 
 
 class TestRenderServingCli:

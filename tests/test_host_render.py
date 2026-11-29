@@ -107,9 +107,30 @@ class TestRenderCutoverDropins:
 
     def test_db_only_units_grant_only_the_db(self) -> None:
         units = _by_unit(_cutover_host())
-        for u in ("kayak-decimate.service", "kayak-editor-retention.service"):
-            assert "ReadWritePaths=\nReadWritePaths=/home/pat/DB\n" in units[u], u
+        assert "ReadWritePaths=\nReadWritePaths=/home/pat/DB\n" in units["kayak-decimate.service"]
+        assert "OUTPUT_DIR" not in units["kayak-decimate.service"]
+
+    def test_editor_units_may_also_write_the_split_editor_db(self) -> None:
+        # Separation C: in split mode editor.db lives in editor_db_dir. The "-"
+        # makes systemd skip the grant while the directory doesn't exist.
+        units = _by_unit(_cutover_host())
+        for u in (
+            "kayak-editor-retention.service",
+            "kayak-editor-bridge-run.service",
+            "kayak-editor-bridge-reconcile.service",
+        ):
+            assert "ReadWritePaths=\nReadWritePaths=/home/pat/DB -/home/pat/DB-web\n" in units[u], u
             assert "OUTPUT_DIR" not in units[u], u
+
+    def test_pipeline_may_write_the_web_snapshot_dir(self) -> None:
+        t = _by_unit(_cutover_host())["kayak-pipeline.service"]
+        assert "ReadWritePaths=/var/cache/kayak/docroot /home/pat/DB -/var/cache/kayak/web\n" in t
+
+    def test_split_dirs_follow_host_config(self) -> None:
+        h = HostConfig(web_db_dir="/srv/web", editor_db_dir="/srv/editor")
+        units = _by_unit(h)
+        assert " -/srv/web\n" in units["kayak-pipeline.service"]
+        assert " -/srv/editor\n" in units["kayak-editor-retention.service"]
 
     def test_defaults_render_the_current_live_shape(self) -> None:
         # With no host.yaml override the renderer still points at /opt/kayak/current
