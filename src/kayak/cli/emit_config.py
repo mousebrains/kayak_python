@@ -84,6 +84,22 @@ def addArgs(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     )
 
 
+def _split_mode_keys(cfg: KayakConfig) -> dict[str, str]:
+    """PHP's split-mode key (``editor_database_path``), or nothing for one database.
+
+    PHP reads river data from the web snapshot in split mode, so split mode
+    without ``WEB_DB_PATH`` is refused (docs/PLAN_db_split_web_readonly.md).
+    """
+    if cfg.editor_database_url is None:
+        return {}
+    if cfg.web_db_path is None:
+        raise RuntimeError(
+            "EDITOR_DATABASE_URL is set but WEB_DB_PATH is not: in split mode PHP "
+            "reads river data from the web snapshot (docs/PLAN_db_split_web_readonly.md)"
+        )
+    return {"editor_database_path": cfg.editor_database_url.removeprefix("sqlite:///")}
+
+
 def build_config_data(cfg: KayakConfig, *, exclude_secrets: bool = False) -> dict[str, Any]:
     """Render ``cfg`` as a JSON-serializable dict.
 
@@ -102,6 +118,9 @@ def build_config_data(cfg: KayakConfig, *, exclude_secrets: bool = False) -> dic
     - ``database_path``: the SQLite filesystem path, stripped of the
       ``sqlite:///`` URL prefix. PHP's PDO constructor wants a path,
       not a SQLAlchemy URL.
+    - ``editor_database_path``: the same for ``EDITOR_DATABASE_URL``, which
+      turns on PHP's split mode (separation C). PHP then reads river data from
+      the snapshot at ``web_db_path``, so split mode without it is refused.
     """
     site_url_errors = require_explicit_site_url_for_publishable_dataset(cfg.dataset_dir)
     if site_url_errors:
@@ -131,6 +150,7 @@ def build_config_data(cfg: KayakConfig, *, exclude_secrets: bool = False) -> dic
     db_url = data.get("database_url")
     if isinstance(db_url, str) and db_url.startswith("sqlite:///"):
         data["database_path"] = db_url.removeprefix("sqlite:///")
+    data.update(_split_mode_keys(cfg))
 
     try:
         # Resolved dataset site identity (S3a) so PHP reads branding from the same

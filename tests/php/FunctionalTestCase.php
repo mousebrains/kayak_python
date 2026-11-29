@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/TestDbLayout.php';
+
 /**
  * Base class for **in-process** functional tests of the PHP handlers.
  *
@@ -49,8 +51,8 @@ abstract class FunctionalTestCase extends TestCase
         $rc = 0;
         exec(
             sprintf(
-                'DATABASE_URL=%s %s init-db 2>&1',
-                escapeshellarg('sqlite:///' . $dbPath),
+                '%s %s init-db 2>&1',
+                TestDbLayout::levelsEnv($dbPath),
                 escapeshellarg($levels),
             ),
             $output,
@@ -63,10 +65,7 @@ abstract class FunctionalTestCase extends TestCase
         }
         self::$dbPath = $dbPath;
 
-        $pdo = new PDO('sqlite:' . $dbPath);
-        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-        $pdo->exec('PRAGMA foreign_keys=ON');
+        $pdo = TestDbLayout::open($dbPath);
         self::seedStateRows($pdo);
         static::seedDatabase($pdo);
         self::$pdo = $pdo;
@@ -77,6 +76,9 @@ abstract class FunctionalTestCase extends TestCase
         self::$pdo = null;
         if (self::$dbPath !== '' && file_exists(self::$dbPath)) {
             unlink(self::$dbPath);
+        }
+        if (self::$dbPath !== '') {
+            TestDbLayout::cleanup(self::$dbPath);
         }
         self::$dbPath = '';
     }

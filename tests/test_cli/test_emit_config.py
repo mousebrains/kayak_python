@@ -206,6 +206,28 @@ class TestBuildConfigData:
         assert data["database_path"] == "/tmp/kayak-test.db"
         assert data["database_url"] == "sqlite:////tmp/kayak-test.db"
 
+    def test_split_mode_emits_both_php_paths(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """EDITOR_DATABASE_URL turns on PHP's split mode, reading the snapshot."""
+        monkeypatch.setenv("DATABASE_URL", "sqlite:////srv/kayak/DB/kayak.db")
+        monkeypatch.setenv("EDITOR_DATABASE_URL", "sqlite:////srv/kayak/DB-web/editor.db")
+        monkeypatch.setenv("WEB_DB_PATH", "/var/cache/kayak/web.db")
+        data = build_config_data(KayakConfig())
+        assert data["editor_database_path"] == "/srv/kayak/DB-web/editor.db"
+        assert data["web_db_path"] == "/var/cache/kayak/web.db"
+
+    def test_split_mode_without_a_snapshot_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("DATABASE_URL", "sqlite:////srv/kayak/DB/kayak.db")
+        monkeypatch.setenv("EDITOR_DATABASE_URL", "sqlite:////srv/kayak/DB-web/editor.db")
+        monkeypatch.delenv("WEB_DB_PATH", raising=False)
+        with pytest.raises(RuntimeError, match="WEB_DB_PATH is not"):
+            build_config_data(KayakConfig())
+
+    def test_single_mode_emits_no_editor_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.delenv("EDITOR_DATABASE_URL", raising=False)
+        assert "editor_database_path" not in build_config_data(KayakConfig())
+
     def test_database_path_omitted_for_non_sqlite_url(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

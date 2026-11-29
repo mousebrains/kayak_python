@@ -314,3 +314,11 @@ Each stage is its own PR, and nothing changes on prod until stage 4.
 - **Until 3b, `EDITOR_DATABASE_URL` must stay unset on hosts.** Python and PHP
   would otherwise write different databases. It's set in stage 4, with PHP's
   switch.
+- **3b as built.** `emit-config` writes `editor_database_path` and refuses split
+  mode without `WEB_DB_PATH`. `kayak_open_db()` in `db.php` opens `main` with the
+  URI `mode=ro&immutable=1`, and attaches editor.db with `mode=rw` so a missing
+  file fails instead of being created. Tests run the PHP suite in both layouts:
+  functional tests use a read-write connection with editor.db attached, the
+  `php -S` integration tests serve the real split connection (the harness
+  publishes a snapshot after seeding), and `DbSplitTest` checks its guarantees,
+  including that a river write fails and leaves the snapshot's bytes unchanged.

@@ -30,6 +30,82 @@ function _sqlite_path(): string {
     return dirname(__DIR__, 2) . '/DB/kayak.db';
 }
 
+/**
+ * Which files to open: `[river, editor]`, with `editor` null for one database.
+ *
+ * Split mode (separation C, docs/PLAN_db_split_web_readonly.md) starts when the
+ * runtime config names `editor_database_path`. River data then comes from the
+ * read-only snapshot at `web_db_path` (published by `levels publish-web-db`),
+ * and the editor tables from editor.db. emit-config refuses split mode without a
+ * snapshot path; failing closed here covers a hand-written config.
+ *
+ * @return array{0: string, 1: string|null}
+ */
+function _db_paths(): array {
+    $editor = Config::str('editor_database_path');
+    if ($editor === '') {
+        return [_sqlite_path(), null];
+    }
+    $river = Config::str('web_db_path');
+    if ($river === '') {
+        throw new RuntimeException('editor_database_path is set but web_db_path is not');
+    }
+    return [$river, $editor];
+}
+
+/** A SQLite URI for $path (percent-encoding the characters URIs reserve). */
+function _db_sqlite_uri(string $path, string $query): string {
+    return 'file:' . strtr($path, ['%' => '%25', '?' => '%3f', '#' => '%23']) . '?' . $query;
+}
+
+/** sqlite3_open_v2's SQLITE_OPEN_URI flag, which Pdo\Sqlite doesn't name. */
+const KAYAK_SQLITE_OPEN_URI = 0x40;
+
+/**
+ * Open the database: one file (editor null), or split mode.
+ *
+ * In split mode, `main` is the river snapshot, read-only, and editor.db is
+ * attached read-write as `ed`. Unqualified table names resolve to whichever
+ * database holds the table, so queries are the same in both layouts, and any
+ * write to a river table fails ("attempt to write a readonly database"). Only
+ * `main` is marked read-only, through its URI: opening the connection READONLY
+ * would make `ed` read-only too. `mode=rw` on `ed` refuses to create a missing
+ * editor.db. `$immutable` (default) tells SQLite the snapshot never changes
+ * while open, so it takes no locks; it's only ever replaced by a rename.
+ */
+function kayak_open_db(string $river, ?string $editor, bool $immutable = true): PDO {
+    $options = [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        // SQLite PDO uses native prepares regardless, but pinning this off
+        // defends against a future driver swap (e.g. MySQL/Postgres) where
+        // emulated prepares are on by default and silently lose type info.
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ];
+    if ($editor === null) {
+        $pdo = new PDO("sqlite:$river", null, null, $options);
+        $pdo->exec('PRAGMA journal_mode=WAL');
+        $pdo->exec('PRAGMA foreign_keys=ON');
+        $pdo->exec('PRAGMA busy_timeout=30000');
+        $pdo->exec('PRAGMA synchronous=NORMAL');
+        return $pdo;
+    }
+    $options[Pdo\Sqlite::ATTR_OPEN_FLAGS] =
+        Pdo\Sqlite::OPEN_READWRITE | Pdo\Sqlite::OPEN_CREATE | KAYAK_SQLITE_OPEN_URI;
+    $pdo = new PDO(
+        'sqlite:' . _db_sqlite_uri($river, $immutable ? 'mode=ro&immutable=1' : 'mode=ro'),
+        null,
+        null,
+        $options,
+    );
+    $pdo->prepare('ATTACH DATABASE ? AS ed')->execute([_db_sqlite_uri($editor, 'mode=rw')]);
+    $pdo->exec('PRAGMA ed.journal_mode=WAL');
+    $pdo->exec('PRAGMA foreign_keys=ON');
+    $pdo->exec('PRAGMA busy_timeout=30000');
+    $pdo->exec('PRAGMA ed.synchronous=NORMAL');
+    return $pdo;
+}
+
 function get_db(): PDO {
     // Test seam: functional tests inject a seeded PDO via $GLOBALS so the
     // handler-under-test and the shared chrome (current_editor, …) share one
@@ -39,24 +115,14 @@ function get_db(): PDO {
     if ($override instanceof PDO) {
         return $override;
     }
+
     static $pdo = null;
     if ($pdo !== null) return $pdo;
 
-    $db_path = _sqlite_path();
     try {
-        $pdo = new PDO("sqlite:$db_path", null, null, [
-            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-            // SQLite PDO uses native prepares regardless, but pinning this off
-            // defends against a future driver swap (e.g. MySQL/Postgres) where
-            // emulated prepares are on by default and silently lose type info.
-            PDO::ATTR_EMULATE_PREPARES => false,
-        ]);
-        $pdo->exec('PRAGMA journal_mode=WAL');
-        $pdo->exec('PRAGMA foreign_keys=ON');
-        $pdo->exec('PRAGMA busy_timeout=30000');
-        $pdo->exec('PRAGMA synchronous=NORMAL');
-    } catch (\PDOException $e) {
+        [$river, $editor] = _db_paths();
+        $pdo = kayak_open_db($river, $editor);
+    } catch (\PDOException | \RuntimeException $e) {
         error_log('Database connection failed: ' . $e->getMessage());
         http_response_code(503);
         exit('Service temporarily unavailable');

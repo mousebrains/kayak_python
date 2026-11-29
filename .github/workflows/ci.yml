@@ -185,6 +185,16 @@ jobs:
       - name: PHPUnit (with line coverage via pcov)
         run: vendor/bin/phpunit --coverage-clover=coverage.xml --coverage-text
 
+      - name: PHPUnit, split database layout (separation C)
+        # The same suite with the editor tables in their own editor.db
+        # (tests/php/TestDbLayout.php): functional tests run against an attached
+        # editor.db, and the php -S integration tests serve PHP's real split-mode
+        # connection (the published snapshot read-only + editor.db). Coverage
+        # comes from the run above.
+        env:
+          KAYAK_TEST_DB_LAYOUT: split
+        run: vendor/bin/phpunit
+
       - name: PHP coverage gate (58% floor)
         # The in-process functional harness (tests/php/FunctionalTestCase.php)
         # lets pcov see handler logic that the `php -S` subprocess integration
