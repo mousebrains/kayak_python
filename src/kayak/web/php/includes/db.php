@@ -53,27 +53,33 @@ function _db_paths(): array {
     return [$river, $editor];
 }
 
-/** A SQLite URI for $path (percent-encoding the characters URIs reserve). */
-function _db_sqlite_uri(string $path, string $query): string {
-    return 'file:' . strtr($path, ['%' => '%25', '?' => '%3f', '#' => '%23']) . '?' . $query;
-}
-
-/** sqlite3_open_v2's SQLITE_OPEN_URI flag, which Pdo\Sqlite doesn't name. */
-const KAYAK_SQLITE_OPEN_URI = 0x40;
-
 /**
  * Open the database: one file (editor null), or split mode.
  *
- * In split mode, `main` is the river snapshot, read-only, and editor.db is
- * attached read-write as `ed`. Unqualified table names resolve to whichever
- * database holds the table, so queries are the same in both layouts, and any
- * write to a river table fails ("attempt to write a readonly database"). Only
- * `main` is marked read-only, through its URI: opening the connection READONLY
- * would make `ed` read-only too. `mode=rw` on `ed` refuses to create a missing
- * editor.db. `$immutable` (default) tells SQLite the snapshot never changes
- * while open, so it takes no locks; it's only ever replaced by a rename.
+ * In split mode, `main` is the river snapshot and editor.db is attached
+ * read-write as `ed`. Unqualified table names resolve to whichever database
+ * holds the table, so queries are the same in both layouts.
+ *
+ * Both files are opened by plain path, never as `file:` URIs: under PHP-FPM's
+ * open_basedir, pdo_sqlite refuses every URI filename outright, and refuses an
+ * ATTACH whose filename is a bound parameter (it can't check a name it doesn't
+ * have yet), so the ATTACH path is a quoted literal. That rules out marking
+ * `main` read-only through `?mode=ro` (and opening the connection READONLY
+ * would make `ed` read-only too). The snapshot is read-only to PHP on disk
+ * instead: the host grants kayak-web only read on web.db and its directory,
+ * and SQLite opens a file it can't write read-only, so a write to a river table
+ * fails ("attempt to write a readonly database"). Split mode therefore refuses
+ * to start when the snapshot is writable by this process: a wrong grant is a
+ * 503, never silently writable river data. The connection is opened without
+ * SQLITE_OPEN_CREATE, so a missing snapshot or editor.db is an error, not a new
+ * empty file. The snapshot is in rollback-journal mode and only ever replaced
+ * by a rename, so reading it creates no side files; a request that is open
+ * across a publish keeps reading the old inode.
+ *
+ * Found in production on 2026-11-28: the URI version passed every test, none of
+ * which ran with open_basedir, and failed on the first request.
  */
-function kayak_open_db(string $river, ?string $editor, bool $immutable = true): PDO {
+function kayak_open_db(string $river, ?string $editor): PDO {
     $options = [
         PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -90,15 +96,17 @@ function kayak_open_db(string $river, ?string $editor, bool $immutable = true): 
         $pdo->exec('PRAGMA synchronous=NORMAL');
         return $pdo;
     }
-    $options[Pdo\Sqlite::ATTR_OPEN_FLAGS] =
-        Pdo\Sqlite::OPEN_READWRITE | Pdo\Sqlite::OPEN_CREATE | KAYAK_SQLITE_OPEN_URI;
-    $pdo = new PDO(
-        'sqlite:' . _db_sqlite_uri($river, $immutable ? 'mode=ro&immutable=1' : 'mode=ro'),
-        null,
-        null,
-        $options,
-    );
-    $pdo->prepare('ATTACH DATABASE ? AS ed')->execute([_db_sqlite_uri($editor, 'mode=rw')]);
+    if (is_writable($river)) {
+        throw new RuntimeException(
+            "split mode: the web snapshot $river is writable by this process; "
+            . 'it must be read-only to PHP (docs/operations.md, host preparation)'
+        );
+    }
+    // READWRITE without CREATE: SQLite falls back to read-only for a file it
+    // can't write (the snapshot) and refuses to create a missing one.
+    $options[Pdo\Sqlite::ATTR_OPEN_FLAGS] = Pdo\Sqlite::OPEN_READWRITE;
+    $pdo = new PDO('sqlite:' . $river, null, null, $options);
+    $pdo->exec('ATTACH DATABASE ' . $pdo->quote($editor) . ' AS ed');
     $pdo->exec('PRAGMA ed.journal_mode=WAL');
     $pdo->exec('PRAGMA foreign_keys=ON');
     $pdo->exec('PRAGMA busy_timeout=30000');

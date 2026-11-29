@@ -141,7 +141,9 @@ SQLITE_OPEN_CREATE | SQLITE_OPEN_URI` (0x40). Then:
 **Pitfall found:** opening the whole connection with
 `SQLITE_OPEN_READONLY` makes attached databases read-only too, so every
 editor write fails. The read-only marking must be per database (URI
-`mode=ro`), never on the connection.
+`mode=ro`), never on the connection. (Superseded: PHP can't use URIs under
+`open_basedir`; see "3b corrected" in §5. The snapshot is read-only on disk
+instead.)
 
 **Spike to run first** (half a day; items 1 and 2 done, see above):
 1. Time `.backup` of the live DB to `/var/cache/kayak` and measure the I/O.
@@ -346,3 +348,18 @@ Each stage is its own PR, and nothing changes on prod until stage 4.
   `php -S` integration tests serve the real split connection (the harness
   publishes a snapshot after seeding), and `DbSplitTest` checks its guarantees,
   including that a river write fails and leaves the snapshot's bytes unchanged.
+- **3b corrected (2026-11-28).** The URI open above failed on production's first
+  request, and stage 4 was rolled back within minutes. Under PHP-FPM's
+  `open_basedir`, pdo_sqlite refuses every `file:` URI filename ("open_basedir
+  prohibits opening file:..."), and refuses an `ATTACH` whose filename is a bound
+  parameter ("not authorized"); no test ran with `open_basedir`, so all passed.
+  `kayak_open_db()` now opens both files by plain path, with the ATTACH path as a
+  quoted literal and the connection opened `SQLITE_OPEN_READWRITE` without
+  `CREATE`. `main` is read-only because the snapshot is read-only to kayak-web on
+  disk (the host grants it read only; SQLite opens a file it can't write
+  read-only), and split mode refuses to start if the snapshot is writable by the
+  PHP process. `immutable=1` is gone: the snapshot is rollback-journal and only
+  replaced by a rename, so plain reads need no side files. `Pdo\Sqlite::setAuthorizer()`,
+  which could have denied river writes in SQL, is PHP 8.5, not 8.4. `DbSplitTest`
+  now runs the connection in a `php -d open_basedir=...` subprocess, and the
+  integration server runs under `open_basedir` in both layouts.
