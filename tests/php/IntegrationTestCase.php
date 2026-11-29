@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 use PHPUnit\Framework\TestCase;
 
+require_once __DIR__ . '/TestDbLayout.php';
+
 /**
  * Base class for HTTP-level integration tests against the PHP layer.
  *
@@ -61,8 +63,8 @@ abstract class IntegrationTestCase extends TestCase
         $rc = 0;
         $output = [];
         $cmd = sprintf(
-            'DATABASE_URL=%s %s init-db 2>&1',
-            escapeshellarg('sqlite:///' . $dbPath),
+            '%s %s init-db 2>&1',
+            TestDbLayout::levelsEnv($dbPath),
             escapeshellarg($venvLevels),
         );
         exec($cmd, $output, $rc);
@@ -77,13 +79,30 @@ abstract class IntegrationTestCase extends TestCase
         // state reference rows the tests' lookups expect, then let subclasses
         // seed their fixture rows on top. Connects via a throwaway PDO; the
         // test server connects independently.
-        $seedPdo = new PDO('sqlite:' . $dbPath);
-        $seedPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $seedPdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-        $seedPdo->exec('PRAGMA foreign_keys=ON');
+        $seedPdo = TestDbLayout::open($dbPath);
         self::seedStateRows($seedPdo);
         static::seedDatabase($seedPdo);
         $seedPdo = null;
+
+        // Split layout: PHP reads river data from the published snapshot, as in
+        // production, so publish one now that the river rows are seeded. (No
+        // test writes river rows later; editor rows go to editor.db, live.)
+        $snapshot = TestDbLayout::snapshotPath($dbPath);
+        if ($snapshot !== '') {
+            $publish = sprintf(
+                '%s WEB_DB_PATH=%s %s publish-web-db 2>&1',
+                TestDbLayout::levelsEnv($dbPath),
+                escapeshellarg($snapshot),
+                escapeshellarg($venvLevels),
+            );
+            $publishOut = [];
+            exec($publish, $publishOut, $rc);
+            if ($rc !== 0 || !file_exists($snapshot)) {
+                throw new RuntimeException(
+                    "`levels publish-web-db` failed (rc=$rc): " . implode("\n", $publishOut)
+                );
+            }
+        }
 
         // 2. Spawn `php -S 127.0.0.1:0 -t <docroot>` with the env vars PHP
         // normally gets from nginx fastcgi_param plus the test SQLITE_PATH.
@@ -126,6 +145,10 @@ abstract class IntegrationTestCase extends TestCase
             // emitted runtime-config.json deterministic.
             'KAYAK_HOST_CONFIG' => sys_get_temp_dir() . '/kayak-test-absent-host-config.yaml',
         ];
+        if (TestDbLayout::split()) {
+            $emit_env['EDITOR_DATABASE_URL'] = 'sqlite:///' . TestDbLayout::editorPath($dbPath);
+            $emit_env['WEB_DB_PATH'] = TestDbLayout::snapshotPath($dbPath);
+        }
         $emit_cmd = escapeshellarg($venvLevels) . ' emit-config --out=' . escapeshellarg($configJson) . ' 2>&1';
         $emit_proc = proc_open($emit_cmd, [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $emit_pipes, null, $emit_env);
         if (!is_resource($emit_proc)) {
@@ -192,6 +215,9 @@ abstract class IntegrationTestCase extends TestCase
         self::$serverPort = 0;
         if (self::$dbPath !== '' && file_exists(self::$dbPath)) {
             unlink(self::$dbPath);
+        }
+        if (self::$dbPath !== '') {
+            TestDbLayout::cleanup(self::$dbPath);
         }
         self::$dbPath = '';
         if (self::$configJsonPath !== '' && file_exists(self::$configJsonPath)) {
@@ -394,11 +420,7 @@ abstract class IntegrationTestCase extends TestCase
      */
     protected static function testDb(): PDO
     {
-        $pdo = new PDO('sqlite:' . self::$dbPath);
-        $pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-        $pdo->exec('PRAGMA foreign_keys=ON');
-        return $pdo;
+        return TestDbLayout::open(self::$dbPath);
     }
 
     /**

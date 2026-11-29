@@ -240,5 +240,5 @@ Each subcommand module in `src/kayak/cli/` exposes `addArgs(subparsers)` and set
 - **Upsert pattern:** `store_observation()` uses SQLite `ON CONFLICT DO UPDATE`
 - **Test isolation:** Every test gets a fresh in-memory SQLite engine and a transactional session that rolls back
 - **Test fixtures:** `tests/conftest.py` provides `engine`, `session`, `sample_source`, `sample_gauge`, `sample_reach`, `linked_source_gauge`
-- **PHP DB connection:** `src/kayak/web/php/includes/db.php` resolves the DB path via `Config::str('database_path')` (runtime-config JSON), then the `SQLITE_PATH` env var; SQLite PDO only
+- **PHP DB connection:** `src/kayak/web/php/includes/db.php` resolves the DB path via `Config::str('database_path')` (runtime-config JSON), then the `SQLITE_PATH` env var; SQLite PDO only. In split mode (`editor_database_path` in the JSON, from `EDITOR_DATABASE_URL`), `kayak_open_db()` opens the web snapshot (`web_db_path`) read-only as `main` and attaches `editor.db` read-write as `ed`; queries are unchanged, and a river-table write fails. The PHP suite runs in both layouts (`KAYAK_TEST_DB_LAYOUT=split`, `tests/php/TestDbLayout.php`)
 
