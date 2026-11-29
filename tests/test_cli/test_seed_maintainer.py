@@ -12,6 +12,13 @@ from kayak.cli.seed_maintainer import seed_maintainer
 from kayak.db.models import Editor, EditorStatus
 
 
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
+
+
 def _run(session, email: str, name: str | None = None) -> None:
     """Invoke seed_maintainer with get_session patched to the test session
     and session.close/commit stubbed so the outer fixture's rollback stays

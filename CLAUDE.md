@@ -199,7 +199,7 @@ Multi-source gauges aggregate across all linked sources directly: `update-gauge-
 
 ### Database
 
-Single normalized SQLite database (`kayak.db`). Schema defined in `src/kayak/db/models.py` (SQLAlchemy 2.x ORM, 26 tables; live DB adds `schema_migrations` for 27 total). Key tables:
+Single normalized SQLite database (`kayak.db`) by default. In split mode (`EDITOR_DATABASE_URL`, separation C — `docs/PLAN_db_split_web_readonly.md`) the eight editor tables (`models.EDITOR_TABLES`) live in their own file and `get_session()` routes them there by per-table binds. Schema defined in `src/kayak/db/models.py` (SQLAlchemy 2.x ORM, 26 tables; live DB adds `schema_migrations` for 27 total). Key tables:
 
 - `source` / `gauge` / `gauge_source` — data sources and physical gauge stations. `source.timezone` is an IANA TZ name (carried by the dataset's `sources.yaml` registry → `source.csv` via `levels generate-sources`) used by `BaseParser.dump_to_db` to localize naive timestamps from feeds that publish local time (USBR's per-station local TZ; wa.gov PST year-round). NULL = treat naive as UTC.
 - `observation` — time-series data (source_id, observed_at, data_type, value)

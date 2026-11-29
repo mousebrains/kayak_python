@@ -27,6 +27,14 @@ from kayak.db.models import (
 from kayak.editor_bridge import git_ops, worker
 from kayak.editor_bridge.github_client import GitHubApiError, PullRequest
 
+
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
+
+
 _CLOCK = lambda: dt.datetime(2026, 6, 22, 12, 0, 0, tzinfo=dt.UTC)  # noqa: E731
 
 # Captured before the autouse stub below rebinds it, so the dedicated email test

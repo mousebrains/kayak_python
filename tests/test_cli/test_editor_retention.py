@@ -15,6 +15,13 @@ from kayak.cli.editor_retention import MAIL_SEND_LOG_KEEP_DAYS, editor_retention
 from kayak.db.models import EditorMagicLink, EditorSession, MailSendLog
 
 
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
+
+
 def _run(session, days: int = 90, dry_run: bool = False) -> None:
     args = Namespace(days=days, dry_run=dry_run)
     with (

@@ -8,9 +8,17 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
 from sqlalchemy import select, update
 
 from kayak.db.models import ChangeRequest, ChangeStatus, ChangeTarget
+
+
+# Run every test here in both database layouts: one file, and split mode
+# (EDITOR_DATABASE_URL), where the editor tables live in their own database.
+@pytest.fixture
+def session(both_modes_session):
+    return both_modes_session
 
 
 def _make_pending(session, editor_id: int, target_id: int = 42) -> ChangeRequest:

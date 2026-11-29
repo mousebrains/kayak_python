@@ -20,7 +20,15 @@ from pathlib import Path
 from typing import Annotated
 
 from dotenv import load_dotenv
-from pydantic import AliasChoices, AnyHttpUrl, EmailStr, Field, SecretStr, field_validator
+from pydantic import (
+    AliasChoices,
+    AnyHttpUrl,
+    EmailStr,
+    Field,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 from kayak.resources import resource_dir
@@ -180,6 +188,10 @@ class KayakConfig(BaseSettings):
     # pipeline's last step and a kayak-deploy step, writes it here. Unset means
     # nothing is published.
     web_db_path: Path | None = None
+    # Split mode (same plan, stage 3): the editor tables (accounts, sessions,
+    # proposals; models.EDITOR_TABLES) live in this database instead of
+    # DATABASE_URL's. Unset means one database for everything, as before.
+    editor_database_url: str | None = None
 
     # Fetch pipeline
     fetch_timeout: int = Field(default=300, gt=0, le=600)
@@ -283,6 +295,19 @@ class KayakConfig(BaseSettings):
         if isinstance(v, str):
             return [s.strip() for s in v.split(",") if s.strip()]
         return v
+
+    @model_validator(mode="after")
+    def _editor_database_is_a_separate_sqlite_file(self) -> KayakConfig:
+        url = self.editor_database_url
+        if url is None:
+            return self
+        if not url.startswith("sqlite:///") or url == "sqlite:///:memory:":
+            raise ValueError(
+                f"EDITOR_DATABASE_URL must be a file-backed sqlite:/// URL, not {url!r}"
+            )
+        if url == self.database_url:
+            raise ValueError("EDITOR_DATABASE_URL must name a different file than DATABASE_URL")
+        return self
 
     @field_validator("audit_email", mode="before")
     @classmethod

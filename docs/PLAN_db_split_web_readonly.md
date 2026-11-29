@@ -283,4 +283,34 @@ Each stage is its own PR, and nothing changes on prod until stage 4.
    tests both modes.
 4. **Runbook and switch:** the §6 migration rehearsed on a copy of the live DB,
    then run on prod by the operator, with the §8 rollout and a one-week soak
-   before dropping the `zz_migrated_*` tables.
+   before dropping the `zz_migrated_*` tables. Also in this stage:
+   - Add `web_db_path` and the editor DB path to `HostConfig`, so
+     `/etc/kayak/env` gives the pipeline, `kayak-deploy` (which sees only
+     host-env variables) and the health check one source.
+   - Create `/var/cache/kayak` and `DB-web/`, with the ACLs of §3.
+   - Show the snapshot's age on the status page.
+
+## 12. Stage 3 decisions (2026-11-28)
+
+- **Python routing by per-table binds.** With `EDITOR_DATABASE_URL` set,
+  `kayak.db.engine.get_session()` binds each editor table to an `editor.db`
+  engine; nothing else changes. The five editor modules (bridge worker,
+  retention, delete/export, seed) use ORM statements on editor tables only, so
+  none needed edits. `init-db` creates each table group in its own file. Tests:
+  the editor CLI, worker and model tests run in both layouts
+  (`both_modes_session`), where the river DB lacks the editor tables, so a
+  statement routed to the wrong file fails with "no such table".
+- **No second migration chain yet.** Migrations through 0080 built today's
+  editor schema. A test fails if any later migration touches an editor table,
+  since `levels migrate` runs against the river DB, which in split mode doesn't
+  hold them. The first editor schema change after the split builds the
+  editor chain.
+- **Three PRs.** 3a, Python split mode (this decision record lands with it).
+  3b, PHP: one connection builder, used by production and the test harness,
+  that opens the snapshot `?mode=ro&immutable=1` as `main` and `ATTACH`es
+  `editor.db` read-write; `emit-config` carries the editor path; CI runs the
+  PHP suite in both layouts. 3c, the one-time `levels` command for §6 and its
+  runbook.
+- **Until 3b, `EDITOR_DATABASE_URL` must stay unset on hosts.** Python and PHP
+  would otherwise write different databases. It's set in stage 4, with PHP's
+  switch.
