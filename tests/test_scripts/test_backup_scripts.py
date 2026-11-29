@@ -267,6 +267,9 @@ def test_offsite_prunes_old_editor_copies_without_a_new_one(tmp_path: Path) -> N
     log = calls.read_text()
     assert "delete gdrive-crypt:editor-backup-20250101T000000Z.db.gz" in log
     assert "delete gdrive-crypt:editor-backup-20250201T000000Z.db.gz" in log
-    deletes = [line for line in log.splitlines() if line.startswith("delete") and "editor" in line]
+    # Match the file prefix, not "editor": tmp_path, in the copy line, is named
+    # after this test.
+    deletes = [ln for ln in log.splitlines() if ln.startswith("delete") and "editor-backup-" in ln]
     assert len(deletes) == 2, deletes  # 12 off-site, keep 10
-    assert "copy" not in " ".join(line for line in log.splitlines() if "editor" in line)
+    copies = [ln for ln in log.splitlines() if ln.startswith("copy ")]
+    assert copies and not [ln for ln in copies if "/editor-backup-" in ln], copies
