@@ -30,6 +30,8 @@ from pydantic import (
     model_validator,
 )
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from kayak.resources import resource_dir
 
@@ -102,6 +104,37 @@ def _default_database_url() -> str:
 
 def _default_output_dir() -> Path:
     return BASE_DIR / "public_html"
+
+
+def _sqlite_file(url: str) -> str | None:
+    """The resolved file a ``sqlite:///`` URL names, or None (in-memory or not SQLite)."""
+    try:
+        parsed = make_url(url)
+    except ArgumentError:
+        return None
+    if parsed.get_backend_name() != "sqlite" or parsed.database in (None, "", ":memory:"):
+        return None
+    return os.path.realpath(parsed.database)
+
+
+def _editor_file(url: str | None, river: str | None) -> str | None:
+    """Check ``EDITOR_DATABASE_URL`` and return the file it names, resolved."""
+    if url is None:
+        return None
+    if not url.startswith("sqlite:///") or url == "sqlite:///:memory:":
+        raise ValueError(f"EDITOR_DATABASE_URL must be a file-backed sqlite:/// URL, not {url!r}")
+    parsed = make_url(url)
+    if parsed.query:
+        raise ValueError(f"EDITOR_DATABASE_URL takes no query parameters, not {url!r}")
+    if not parsed.database or not os.path.isabs(parsed.database):
+        raise ValueError(f"EDITOR_DATABASE_URL must name an absolute path, not {url!r}")
+    if parsed.database != os.path.normpath(parsed.database):
+        # emit-config hands PHP this path verbatim: no "//", "/./", ".." or "/" at the end.
+        raise ValueError(f"EDITOR_DATABASE_URL must be a normalized path, not {url!r}")
+    editor = os.path.realpath(parsed.database)
+    if river is not None and editor == river:
+        raise ValueError("EDITOR_DATABASE_URL must name a different file than DATABASE_URL")
+    return editor
 
 
 class KayakConfig(BaseSettings):
@@ -297,16 +330,28 @@ class KayakConfig(BaseSettings):
         return v
 
     @model_validator(mode="after")
-    def _editor_database_is_a_separate_sqlite_file(self) -> KayakConfig:
-        url = self.editor_database_url
-        if url is None:
-            return self
-        if not url.startswith("sqlite:///") or url == "sqlite:///:memory:":
-            raise ValueError(
-                f"EDITOR_DATABASE_URL must be a file-backed sqlite:/// URL, not {url!r}"
-            )
-        if url == self.database_url:
-            raise ValueError("EDITOR_DATABASE_URL must name a different file than DATABASE_URL")
+    def _split_mode_files_are_distinct(self) -> KayakConfig:
+        """Separation C's two files: absolute, and never the river DB or each other.
+
+        Compared after resolving symlinks, ``..`` and doubled slashes, since two
+        spellings of one file would make split mode, or the snapshot publish,
+        write over the live database. Absolute, because each process resolves a
+        relative path against its own working directory: the units, an operator's
+        shell and PHP would each find a different file.
+        """
+        river = _sqlite_file(self.database_url)
+        editor = _editor_file(self.editor_database_url, river)
+        if self.web_db_path is not None:
+            if not self.web_db_path.is_absolute():
+                raise ValueError(f"WEB_DB_PATH must be an absolute path, not {self.web_db_path}")
+            if str(self.web_db_path) != os.path.normpath(self.web_db_path):
+                raise ValueError(f"WEB_DB_PATH must be a normalized path, not {self.web_db_path}")
+            web = os.path.realpath(self.web_db_path)
+            if web in {river, editor}:
+                raise ValueError(
+                    "WEB_DB_PATH must name its own file, not DATABASE_URL's or "
+                    "EDITOR_DATABASE_URL's: publishing would replace that database"
+                )
         return self
 
     @field_validator("audit_email", mode="before")

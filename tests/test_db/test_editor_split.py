@@ -12,7 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from kayak.db.editor_split import MIGRATED_PREFIX, SplitError, drop_migrated, split, undo
+from kayak.db import editor_split
+from kayak.db.editor_split import (
+    MIGRATED_PREFIX,
+    SPLIT_MARKER,
+    SplitError,
+    drop_migrated,
+    split,
+    undo,
+)
 from kayak.db.models import EDITOR_TABLES
 
 _LIVE_SCHEMA = Path(__file__).resolve().parent.parent / "fixtures" / "live_schema.sql"
@@ -179,9 +187,178 @@ def test_undo_refuses_when_there_is_nothing_to_undo(river: Path, editor: Path) -
 def test_drop_migrated_removes_the_leftovers_and_their_bytes(river: Path, editor: Path) -> None:
     editor.parent.mkdir()
     split(river, editor)
-    dropped = drop_migrated(river)
-    assert set(dropped) == {f"{MIGRATED_PREFIX}{t}" for t in EDITOR_TABLES}
+    result = drop_migrated(river, editor)
+    assert set(result.dropped) == {f"{MIGRATED_PREFIX}{t}" for t in EDITOR_TABLES}
+    assert result.checkpointed
     assert not [t for t in _tables(river) if t.startswith(MIGRATED_PREFIX)]
     assert _PII.encode() not in river.read_bytes()
     wal = editor.with_name(editor.name + "-wal")
     assert _PII.encode() in editor.read_bytes() + (wal.read_bytes() if wal.exists() else b"")
+
+
+# --- the move is two single-file commits, and the leftovers know their editor.db ---
+
+
+def _token(path: Path) -> int:
+    con = sqlite3.connect(path)
+    try:
+        return int(con.execute("PRAGMA user_version").fetchone()[0])
+    finally:
+        con.close()
+
+
+def _set_token(path: Path, token: int) -> None:
+    con = sqlite3.connect(path)
+    con.execute(f"PRAGMA user_version = {token}")
+    con.commit()
+    con.close()
+
+
+def test_the_split_records_which_editor_db_it_created(river: Path, editor: Path) -> None:
+    editor.parent.mkdir()
+    split(river, editor)
+    con = sqlite3.connect(river)
+    (token, path, _at) = con.execute(f'SELECT * FROM "{SPLIT_MARKER}"').fetchone()
+    con.close()
+    assert token == _token(editor) != 0
+    assert path == str(editor)
+
+
+def test_a_crash_between_the_two_commits_loses_nothing(river: Path, editor: Path) -> None:
+    # Only the first commit (editor.db) happened: the process died before kayak.db's.
+    # SQLite can't commit across two WAL files atomically, which is why they're apart.
+    editor.parent.mkdir()
+    before = _dump(river)
+    from sqlalchemy import create_engine
+
+    from kayak.db.engine import split_tables
+    from kayak.db.models import Base
+
+    engine = create_engine(f"sqlite:///{editor}")
+    Base.metadata.create_all(engine, tables=split_tables()[1])
+    engine.dispose()
+    con = editor_split._connect(river)
+    editor_split._copy_into_editor(con, editor, editor_split._editor_order(), 12345)
+    con.close()
+
+    assert _dump(river) == before, "kayak.db is untouched"
+    assert _dump(editor) == before, "and editor.db is complete"
+    with pytest.raises(SplitError, match="already exists"):
+        split(river, editor)  # the runbook: remove the leftover editor.db, then retry
+    with pytest.raises(SplitError, match="nothing to undo"):
+        undo(river, editor)
+
+
+def test_a_writer_between_the_commits_aborts_before_any_rename(
+    river: Path, editor: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    editor.parent.mkdir()
+    first = editor_split._copy_into_editor
+
+    def copy_then_write(con: sqlite3.Connection, *a: object) -> object:
+        reports = first(con, *a)  # type: ignore[arg-type]
+        con.execute("INSERT INTO main.mail_send_log (id, kind) VALUES (99, 'late')")
+        return reports
+
+    monkeypatch.setattr(editor_split, "_copy_into_editor", copy_then_write)
+    with pytest.raises(SplitError, match="changed after the copy"):
+        split(river, editor)
+    assert _tables(river) >= EDITOR_TABLES
+    assert not [t for t in _tables(river) if t.startswith(MIGRATED_PREFIX)]
+    assert not editor.exists()
+
+
+def test_an_error_after_kayak_db_commits_keeps_editor_db(
+    river: Path, editor: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # If kayak.db's renames did commit, editor.db holds the only live copy.
+    editor.parent.mkdir()
+    second = editor_split._rename_originals
+
+    def rename_then_fail(*a: object) -> None:
+        second(*a)  # type: ignore[arg-type]
+        raise OSError("disk I/O error after the commit")
+
+    monkeypatch.setattr(editor_split, "_rename_originals", rename_then_fail)
+    with pytest.raises(OSError, match="after the commit"):
+        split(river, editor)
+    assert editor.exists()
+    assert _tables(editor) >= EDITOR_TABLES
+    assert not _tables(river) & EDITOR_TABLES
+
+
+def test_undo_refuses_an_editor_db_that_is_not_this_splits(
+    river: Path, editor: Path, tmp_path: Path
+) -> None:
+    editor.parent.mkdir()
+    split(river, editor)
+    kept = _dump(river, MIGRATED_PREFIX)
+    other = tmp_path / "web" / "other.db"
+    other.write_bytes(editor.read_bytes())
+    _set_token(other, _token(editor) + 1)
+    with pytest.raises(SplitError, match=r"not the editor\.db this split created"):
+        undo(river, other)
+    assert _dump(river, MIGRATED_PREFIX) == kept, "kayak.db's copy is untouched"
+
+
+def test_undo_refuses_an_empty_editor_db_with_the_tables(
+    river: Path, editor: Path, tmp_path: Path
+) -> None:
+    # e.g. a fresh init-db editor.db, or one left by a crash in an older version.
+    from sqlalchemy import create_engine
+
+    from kayak.db.engine import split_tables
+    from kayak.db.models import Base
+
+    editor.parent.mkdir()
+    split(river, editor)
+    empty = tmp_path / "web" / "empty.db"
+    engine = create_engine(f"sqlite:///{empty}")
+    Base.metadata.create_all(engine, tables=split_tables()[1])
+    engine.dispose()
+    with pytest.raises(SplitError, match=r"not the editor\.db this split created"):
+        undo(river, empty)
+    assert _dump(river, MIGRATED_PREFIX)["editor"], "the editors are still there"
+
+
+def test_undo_removes_the_record_so_the_split_can_be_run_again(river: Path, editor: Path) -> None:
+    editor.parent.mkdir()
+    split(river, editor)
+    undo(river, editor)
+    assert SPLIT_MARKER not in _tables(river)
+    editor.unlink()
+    split(river, editor)
+
+
+def test_drop_migrated_refuses_without_this_splits_editor_db(
+    river: Path, editor: Path, tmp_path: Path
+) -> None:
+    editor.parent.mkdir()
+    split(river, editor)
+    kept = _dump(river, MIGRATED_PREFIX)
+    with pytest.raises(SplitError, match="not found"):
+        drop_migrated(river, tmp_path / "web" / "missing.db")
+    _set_token(editor, _token(editor) + 1)
+    with pytest.raises(SplitError, match=r"not the editor\.db this split created"):
+        drop_migrated(river, editor)
+    assert _dump(river, MIGRATED_PREFIX) == kept
+
+
+def test_drop_migrated_on_an_unsplit_db_does_nothing(river: Path, editor: Path) -> None:
+    before = _dump(river)
+    assert drop_migrated(river, editor).dropped == []
+    assert _dump(river) == before
+
+
+def test_drop_migrated_reports_a_checkpoint_a_reader_blocked(river: Path, editor: Path) -> None:
+    editor.parent.mkdir()
+    split(river, editor)
+    reader = sqlite3.connect(river)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM state").fetchone()  # holds a read snapshot
+    try:
+        result = drop_migrated(river, editor)
+    finally:
+        reader.close()
+    assert set(result.dropped) == {f"{MIGRATED_PREFIX}{t}" for t in EDITOR_TABLES}
+    assert not result.checkpointed

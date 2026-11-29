@@ -81,12 +81,58 @@ def test_unset_means_one_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
     [
         ("postgresql://localhost/editor", "file-backed sqlite"),
         ("sqlite:///:memory:", "file-backed sqlite"),
-        ("sqlite:///same.db", "different file"),
+        ("sqlite:////srv/same.db", "different file"),
+        # Other spellings of a path: PHP would get them verbatim.
+        ("sqlite:////srv//same.db", "normalized path"),
+        ("sqlite:////srv/x/../same.db", "normalized path"),
+        ("sqlite:////srv/DB-web/editor.db/", "normalized path"),
+        # Relative: each process would resolve it against its own directory.
+        ("sqlite:///editor.db", "absolute path"),
+        ("sqlite:///file:/srv/editor.db?uri=true", "no query parameters"),
     ],
 )
 def test_bad_editor_database_urls_are_refused(url: str, message: str) -> None:
     with pytest.raises(ValidationError, match=message):
-        KayakConfig(database_url="sqlite:///same.db", editor_database_url=url)
+        KayakConfig(database_url="sqlite:////srv/same.db", editor_database_url=url)
+
+
+def test_an_editor_url_through_a_symlink_to_the_river_db_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "DB").mkdir()
+    (tmp_path / "alias").symlink_to(tmp_path / "DB")
+    with pytest.raises(ValidationError, match="different file"):
+        KayakConfig(
+            database_url=f"sqlite:///{tmp_path / 'DB' / 'kayak.db'}",
+            editor_database_url=f"sqlite:///{tmp_path / 'alias' / 'kayak.db'}",
+        )
+
+
+@pytest.mark.parametrize(
+    ("web", "message"),
+    [
+        ("/srv/same.db", "its own file"),  # the live river DB
+        ("/srv/editor.db", "its own file"),  # editor.db
+        ("/srv/x/../editor.db", "normalized path"),
+        ("web.db", "absolute path"),
+    ],
+)
+def test_a_web_db_path_that_would_overwrite_a_database_is_refused(web: str, message: str) -> None:
+    # publish-web-db replaces WEB_DB_PATH with a stripped copy, so pointing it at
+    # either database would destroy that database.
+    with pytest.raises(ValidationError, match=message):
+        KayakConfig(
+            database_url="sqlite:////srv/same.db",
+            editor_database_url="sqlite:////srv/editor.db",
+            web_db_path=Path(web),
+        )
+
+
+def test_the_production_layout_is_accepted() -> None:
+    cfg = KayakConfig(
+        database_url="sqlite:////home/pat/DB/kayak.db",
+        editor_database_url="sqlite:////home/pat/DB-web/editor.db",
+        web_db_path=Path("/var/cache/kayak/web/web.db"),
+    )
+    assert cfg.web_db_path == Path("/var/cache/kayak/web/web.db")
 
 
 def test_split_binds_cover_exactly_the_editor_tables() -> None:
