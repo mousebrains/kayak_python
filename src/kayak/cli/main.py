@@ -34,6 +34,7 @@ from kayak.cli import (
     render_serving,
     render_units,
     seed_maintainer,
+    split_editor_db,
     status,
     sync_metadata,
     trace_reach,
@@ -80,6 +81,7 @@ def main() -> None:
     assign_huc.addArgs(subparsers)
     emit_config.addArgs(subparsers)
     publish_web_db.addArgs(subparsers)
+    split_editor_db.addArgs(subparsers)
     validate_config.addArgs(subparsers)
     validate_dataset.addArgs(subparsers)
     analyze_logs.addArgs(subparsers)

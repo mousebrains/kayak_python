@@ -284,11 +284,18 @@ Each stage is its own PR, and nothing changes on prod until stage 4.
 4. **Runbook and switch:** the §6 migration rehearsed on a copy of the live DB,
    then run on prod by the operator, with the §8 rollout and a one-week soak
    before dropping the `zz_migrated_*` tables. Also in this stage:
-   - Add `web_db_path` and the editor DB path to `HostConfig`, so
-     `/etc/kayak/env` gives the pipeline, `kayak-deploy` (which sees only
-     host-env variables) and the health check one source.
-   - Create `/var/cache/kayak` and `DB-web/`, with the ACLs of §3.
+   - Put `WEB_DB_PATH` and `EDITOR_DATABASE_URL` in `/etc/kayak/env`, the
+     hand-maintained host env file. The pipeline, the health check and
+     `kayak-deploy` (which sources it with `set -a`) all read it. (An earlier
+     note here said to add them to `HostConfig`; that was wrong. Both are app
+     settings, `KayakConfig` fields, and need no schema change.)
+   - Widen the units' `ReadWritePaths`: every `kayak-*` unit runs
+     `ProtectSystem=strict`, so the pipeline can't yet write the snapshot
+     directory, nor the editor units `DB-web/`. Back up `editor.db` too.
+   - Create `/var/cache/kayak/web/` and `DB-web/`, with the ACLs of §3,
+     removing `kayak-web`'s write on `/home/pat/DB` and its default ACL.
    - Show the snapshot's age on the status page.
+   The runbook is `docs/operations.md` § "Splitting the editor tables out".
 
 ## 12. Stage 3 decisions (2026-11-28)
 
@@ -311,6 +318,15 @@ Each stage is its own PR, and nothing changes on prod until stage 4.
   `editor.db` read-write; `emit-config` carries the editor path; CI runs the
   PHP suite in both layouts. 3c, the one-time `levels` command for §6 and its
   runbook.
+- **3c as built.** `levels split-editor-db` (`kayak.db.editor_split`) copies
+  each editor table into a new editor.db by column name: the live schema
+  orders `change_request_bridge`'s columns differently than the models
+  (migration 0079 appended `retry_count`), so a positional copy would shift
+  values. It verifies every row, runs `foreign_key_check`, then renames the
+  originals to `zz_migrated_*`, and on any failure it leaves kayak.db untouched
+  and removes the editor.db it created. `--undo` brings editor.db's current
+  rows back; `--drop-migrated` drops the leftovers with `secure_delete`. Tests
+  run against `tests/fixtures/live_schema.sql`.
 - **Until 3b, `EDITOR_DATABASE_URL` must stay unset on hosts.** Python and PHP
   would otherwise write different databases. It's set in stage 4, with PHP's
   switch.

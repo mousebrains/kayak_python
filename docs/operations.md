@@ -192,6 +192,68 @@ to undo, repeat steps 2–5 moving them back over `kayak.db`. Delete them, and
 `active-timers`, once the restored DB has run cleanly for a day; they hold
 ~1 GB and the editor PII.
 
+## Splitting the editor tables out (separation C)
+
+**Prepared, not yet runnable.** This is stage 4 of
+`docs/PLAN_db_split_web_readonly.md`: after it, PHP reads river data from a
+read-only snapshot and can write only `editor.db`. The code is in place
+(`levels publish-web-db`, split mode, `levels split-editor-db`). The host
+changes below come first, in their own PR:
+
+- **Units.** Every `kayak-*` unit runs `ProtectSystem=strict` with narrow
+  `ReadWritePaths`. The pipeline needs the snapshot directory
+  (`/var/cache/kayak/web/`), and the editor-bridge and retention units need
+  `/home/pat/DB-web/`. The hourly, weekly and off-site backups must cover
+  `editor.db` too; it holds the editor PII.
+- **PHP-FPM (`kayak-web`).** Grant read on the snapshot and `rwx` on `DB-web/`.
+  Remove its write access to `/home/pat/DB`, including the directory's default
+  ACL, which grants `kayak-web` rw on every new file there.
+- **`deploy/kayak-env.example`** documents `WEB_DB_PATH` and `EDITOR_DATABASE_URL`.
+
+**Rehearse on a backup copy first**, the way drill 1 in `docs/drills.md` does:
+decompress the newest hourly backup into a private scratch directory, then run
+`DATABASE_URL=sqlite:///<scratch>/kayak.db levels split-editor-db --editor-db
+<scratch>/editor.db`. Check the per-table counts, run `--undo`, check again, and
+delete the scratch directory.
+
+```bash
+# 1. Stop every writer: docs/operations.md § Restore, step 2.
+
+# 2. Back up, on /home (a ~1 GB tmpfs /tmp can't hold it).
+install -d -m 700 /home/pat/restore
+sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y%m%dT%H%M%SZ).db"
+
+# 3. Move the editor tables. The dry run reports the counts; the real run
+#    verifies every row before renaming the originals to zz_migrated_*.
+install -d -m 770 /home/pat/DB-web
+levels split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
+levels split-editor-db --editor-db /home/pat/DB-web/editor.db
+
+# 4. Switch the config: add both lines to /etc/kayak/env (sudo), then publish
+#    the snapshot and give PHP the new runtime config.
+#      WEB_DB_PATH=/var/cache/kayak/web/web.db
+#      EDITOR_DATABASE_URL=sqlite:////home/pat/DB-web/editor.db
+set -a; . /etc/kayak/env; set +a
+levels publish-web-db
+levels emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
+
+# 5. Restart PHP and the timers that were active; then check an editor sign-in,
+#    a review page and a gauge page, and that `scripts/health-check.sh` reports
+#    "web snapshot fresh".
+sudo systemctl start php8.4-fpm
+sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
+
+# 6. After a clean week, drop the leftovers (zeroing their pages):
+levels split-editor-db --editor-db /home/pat/DB-web/editor.db --drop-migrated
+```
+
+**Rollback** at any point before step 6: stop every writer, run
+`levels split-editor-db --editor-db /home/pat/DB-web/editor.db --undo`, which
+copies `editor.db`'s current rows back (nothing written since the switch is
+lost), remove the two lines from `/etc/kayak/env`, re-run the `emit-config`
+line from step 4, and restart. Delete `editor.db` once the rollback has run
+cleanly.
+
 ## Recovering from a partial `@no_transaction` migration
 
 Migrations marked `-- @no_transaction` at the top of the SQL file run
