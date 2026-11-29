@@ -17,6 +17,18 @@ Tier 4 mostly done — 4.1/4.2/4.3/4.5 in `docs/operations.md` +
 of 2.5 is also a T+30 follow-up. Nothing left to ship before
 v1.0.0 — close out scheduled after the T+30 deferrals land.
 
+**Update 2026-11-28 (Pat's decisions):**
+- **3.2/3.3 are dropped.** There's no staging host: the three-instance plan was
+  superseded on 2026-05-19, when `levels-test` became a redirect. A prod deploy
+  from GitHub Actions would need a GitHub-held SSH key into prod, which cuts
+  against the November hardening. Deploys stay manual (`kayak-deploy`).
+- **3.5 and 4.4 are now `docs/drills.md`:** off-site recovery, disaster recovery
+  without the host, the alert chain, deploy rollback (covered by CI's slow
+  deploy tests, with a VM rehearsal), and the in-place restore.
+- **The first recovery drill passed on 2026-11-28,** and its runbook fixes are
+  in `docs/operations.md` § Restore.
+- **Still open:** drills 2–5, which need Pat at the keyboard or the test VM.
+
 Phase 2/3/4 work overlaps with the audit follow-up plan
 (`PLAN_pre_release_followup.md` Tiers 1-3); this plan
 is the source of truth for deploy.sh / runbook / SLO / drill items,

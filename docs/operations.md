@@ -116,6 +116,9 @@ through the same channel.
 
 ## Backup + restore
 
+Drills for everything below, with who can run each and a log of past runs, are
+in `docs/drills.md`.
+
 ### Where backups live
 
 - **Hourly local:** `/home/pat/backups/hourly-*.db.gz` (12 newest).
@@ -126,47 +129,68 @@ through the same channel.
   26-copy retention — ~6 months at one per week). See
   `docs/offsite-backup.md` for the rclone config and recovery procedure.
 
-### Restore from local hourly (RPO ≤ 1 hour)
+### Restore
+
+One procedure for every source. Drilled 2026-11-28 from the off-site copy into
+a scratch directory (see `docs/drills.md`); the swap in step 3 onward has not
+been run against the live DB.
+
+Two facts shape it:
+- **`/tmp` is a ~1 GB tmpfs, and the DB is ~1 GB.** A copy or a cross-filesystem
+  `mv` into `/tmp` runs out of space partway, so everything stays on `/home`,
+  where a `mv` is an instant rename.
+- **PHP-FPM writes `kayak.db`** (the editor tables) as `kayak-web`, which can
+  create files in `/home/pat/DB`. It must be stopped, or a request could
+  recreate an empty `kayak.db` mid-swap. `/opt/kayak/maintenance` is only a
+  deploy marker; nothing reads it.
 
 ```bash
-# 1. Identify the snapshot to restore (newest by default; pick by mtime/name otherwise)
-ls -lht /home/pat/backups/hourly-*.db.gz | head
+# 1. Get the backup onto /home. Local hourly (RPO ≤ 1 h) or weekly:
+ls -lht /home/pat/backups/hourly-*.db.gz /home/pat/backups/backup-*.db.gz | head
+#    or the off-site copy (RPO ≤ 1 week): docs/offsite-backup.md "Download a
+#    specific backup" fetches and verifies it into /home/pat/restore.
+install -d -m 700 /home/pat/restore   # private: a restored DB holds the editor PII
+gunzip -c /home/pat/backups/hourly-<UTC-stamp>.db.gz > /home/pat/restore/restored.db
+sqlite3 /home/pat/restore/restored.db 'PRAGMA integrity_check;'   # expect: ok (~50 s)
 
-# 2. Stop the pipeline + decimate so they don't write during the swap
-sudo systemctl stop kayak-pipeline.timer kayak-decimate.timer \
-    kayak-backup-weekly.timer kayak-backup-hourly.timer
-sudo systemctl stop kayak-pipeline.service  # in case one is mid-run
+# 2. Note which kayak timers are active, then stop every writer: the timers and
+#    any running service, and PHP-FPM. Static pages stay up; PHP pages fail until 5.
+systemctl list-timers 'kayak-*' --no-legend | awk '{print $NF}' > /home/pat/restore/active-timers
+sudo systemctl stop $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
+sudo systemctl stop kayak-pipeline.service kayak-editor-bridge-run.service \
+    kayak-backup-hourly.service kayak-decimate.service
+sudo systemctl stop php8.4-fpm
 
-# 3. Archive the broken DB before overwrite (so the rollback path stays open)
-sqlite3 /home/pat/DB/kayak.db ".backup /tmp/kayak-broken-$(date -u +%Y%m%dT%H%M%SZ).db" || true
-mv /home/pat/DB/kayak.db /tmp/kayak-pre-restore-$(date -u +%Y%m%dT%H%M%SZ).db
-rm -f /home/pat/DB/kayak.db-wal /home/pat/DB/kayak.db-shm
+# 3. Move the broken DB aside, WAL and all, so the rollback path stays open.
+STAMP=$(date -u +%Y%m%dT%H%M%SZ)
+for f in kayak.db kayak.db-wal kayak.db-shm; do
+    [ -e "/home/pat/DB/$f" ] && mv "/home/pat/DB/$f" "/home/pat/restore/pre-restore-$STAMP-$f"
+done
 
-# 4. Decompress the chosen backup into place
-gunzip -c /home/pat/backups/hourly-<UTC-stamp>.db.gz > /home/pat/DB/kayak.db
+# 4. Put the restored DB in place, with the live file's permissions: no world
+#    access, and rw for kayak-web (PHP). The DB directory's default ACL grants
+#    that only to files created in it, and this one was created in restore/.
+mv /home/pat/restore/restored.db /home/pat/DB/kayak.db
 chmod 660 /home/pat/DB/kayak.db
-chown pat:www-data /home/pat/DB/kayak.db  # if the DB came back owned by root
+setfacl -m u:kayak-web:rw /home/pat/DB/kayak.db
+getfacl -p /home/pat/DB/kayak.db   # compare: getfacl -p /home/pat/restore/pre-restore-*-kayak.db
 
-# 5. Integrity check before re-enabling the pipeline
-sqlite3 /home/pat/DB/kayak.db 'PRAGMA integrity_check;'  # expect: ok
+# 5. Restart PHP and the timers that were active.
+sudo systemctl start php8.4-fpm
+sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
 
-# 6. Re-enable timers
-sudo systemctl start kayak-pipeline.timer kayak-decimate.timer \
-    kayak-backup-weekly.timer kayak-backup-hourly.timer
-
-# 7. Watch the first pipeline run pick it up
+# 6. Run the pipeline once to rebuild the site from the restored data (it also
+#    republishes the web snapshot when WEB_DB_PATH is set).
 sudo systemctl start kayak-pipeline.service
 sudo journalctl -u kayak-pipeline --since '5 minutes ago' -n 40 --no-pager
 ```
 
-The `pre-restore-*.db` file in `/tmp/` is your safety net: if something
-goes wrong with the restored DB, rename it back over `kayak.db`, restart
-the timers, and you're back to where you started.
-
-### Restore from off-site
-
-See `docs/offsite-backup.md`. The procedure is essentially the same as
-above, except step 4 pulls from `gdrive-crypt:` via rclone first.
+Rows written after the backup are lost: up to an hour of observations (the
+next pipeline run refetches most of them) and any editor activity in that
+window. The `pre-restore-*` files in `/home/pat/restore` are the safety net:
+to undo, repeat steps 2–5 moving them back over `kayak.db`. Delete them, and
+`active-timers`, once the restored DB has run cleanly for a day; they hold
+~1 GB and the editor PII.
 
 ## Recovering from a partial `@no_transaction` migration
 
@@ -198,8 +222,9 @@ swap completed.
    blows up, you want the broken state preserved for forensics.
 
    ```bash
+   mkdir -p /home/pat/restore   # not /tmp: a ~1 GB tmpfs can't hold the DB
    sqlite3 /home/pat/DB/kayak.db \
-       ".backup /tmp/kayak-pre-recovery-$(date -u +%Y%m%dT%H%M%SZ).db"
+       ".backup /home/pat/restore/kayak-pre-recovery-$(date -u +%Y%m%dT%H%M%SZ).db"
    ```
 
 2. **Check the original table's schema.** Compare against the post-
