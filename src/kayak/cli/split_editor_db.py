@@ -8,6 +8,7 @@ wraps it (stop writers, back up, split, switch config, restart, soak).
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from sqlalchemy.engine import make_url
@@ -53,8 +54,16 @@ def split_editor_db(args: argparse.Namespace) -> int:
     """CLI handler."""
     river = _river_path()
     if args.drop_migrated:
-        dropped = editor_split.drop_migrated(river)
-        print(f"Dropped {len(dropped)} table(s) from {river}: {', '.join(dropped) or '(none)'}")
+        result = editor_split.drop_migrated(river, args.editor_db)
+        names = ", ".join(result.dropped) or "(none)"
+        print(f"Dropped {len(result.dropped)} table(s) from {river}: {names}")
+        if not result.checkpointed:
+            print(
+                f"WARNING: a reader kept the WAL checkpoint from finishing, so the old pages "
+                f"are still in {river} until a later checkpoint. With every writer stopped, "
+                f"run: sqlite3 {river} 'PRAGMA wal_checkpoint(TRUNCATE)'",
+                file=sys.stderr,
+            )
         return 0
     if args.undo:
         reports = editor_split.undo(river, args.editor_db)

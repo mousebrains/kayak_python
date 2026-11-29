@@ -30,6 +30,11 @@ done
 rm -rf "$D"                                                        # the copy holds editor PII
 ```
 
+In split mode (separation C) kayak.db has no `editor` table, so drop it from the
+loop above and drill the editor database too: the newest off-site
+`editor-backup-*` copy, the same way, comparing its `editor` count with
+`/home/pat/DB-web/editor.db`.
+
 **Passes** when `integrity_check` says `ok`, the page count matches
 `/var/cache/kayak/docroot`, and the metadata counts match live. Live will have
 *fewer* observations than the backup for the same period, because `decimate`

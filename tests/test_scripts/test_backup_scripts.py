@@ -114,7 +114,12 @@ def _make_db(path: Path, table: str) -> Path:
 
 
 def _run_backup(
-    script: Path, tmp_path: Path, *, editor_url: str | None, shim: str | None = None
+    script: Path,
+    tmp_path: Path,
+    *,
+    editor_url: str | None,
+    shim: str | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     backups = tmp_path / "backups"
     backups.mkdir(exist_ok=True)
@@ -125,6 +130,7 @@ def _run_backup(
         "KAYAK_BACKUP_DIR": str(backups),
     }
     env.pop("EDITOR_DATABASE_URL", None)
+    env.update(extra_env or {})
     if editor_url is not None:
         env["EDITOR_DATABASE_URL"] = editor_url
     if shim is not None:
@@ -211,3 +217,59 @@ def test_offsite_ships_the_newest_editor_backup(tmp_path: Path) -> None:
     log = calls.read_text()
     assert f"copy {backups}/editor-backup-20261101T000000Z.db.gz gdrive-crypt:" in log
     assert "editor-backup-20261025" not in log
+
+
+def test_weekly_keeps_the_newest_four_of_each(tmp_path: Path) -> None:
+    # It used to thin to positions 0, 1, 3, 5, which kept only two: every copy
+    # moves down one place per run, so the one at 2 never reached 3.
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    for day in range(1, 7):  # six older ones of each, all from 2020
+        (backups / f"backup-202001{day:02d}T000000Z.db.gz").write_bytes(b"old")
+        (backups / f"editor-backup-202001{day:02d}T000000Z.db.gz").write_bytes(b"old")
+    editor = _make_db(tmp_path / "editor.db", "editor")
+    proc, _ = _run_backup(_WEEKLY, tmp_path, editor_url=f"sqlite:///{editor}")
+    assert proc.returncode == 0, proc.stderr
+    for prefix in ("backup-", "editor-backup-"):
+        kept = sorted(p.name for p in backups.glob(f"{prefix}*.db.gz"))
+        assert len(kept) == 4, (prefix, kept)
+        assert f"{prefix}20200103T000000Z.db.gz" not in kept  # oldest three went
+        assert f"{prefix}20200104T000000Z.db.gz" in kept
+
+
+def test_weekly_still_succeeds_when_the_editor_db_is_missing(tmp_path: Path) -> None:
+    # Failing would also skip kayak.db's off-site copy (OnSuccess= chain); the
+    # hourly backup is the one that fails, and alerts, on a missing editor.db.
+    proc, backups = _run_backup(_WEEKLY, tmp_path, editor_url=f"sqlite:///{tmp_path / 'gone.db'}")
+    assert proc.returncode == 0, proc.stderr
+    assert "editor database not found" in proc.stderr
+    assert len(list(backups.glob("backup-*.db.gz"))) == 1
+
+
+def test_offsite_prunes_old_editor_copies_without_a_new_one(tmp_path: Path) -> None:
+    backups = tmp_path / "backups"
+    backups.mkdir()
+    (backups / "backup-20261101T000000Z.db.gz").write_bytes(b"river")
+    calls = tmp_path / "rclone-calls.log"
+    old = "\n".join(f"editor-backup-2025{m:02d}01T000000Z.db.gz" for m in range(1, 13))
+    shim = (
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{calls}"\n'
+        'case "$1" in\n'
+        '  listremotes) echo "gdrive-crypt:" ;;\n'
+        f'  lsf) case "$*" in *editor-backup*) printf \'%s\\n\' "{old}" ;; esac ;;\n'
+        "esac\n"
+        "exit 0\n"
+    )
+    env_keep = {"KAYAK_OFFSITE_KEEP": "10"}
+    proc, _ = _run_backup(_OFFSITE, tmp_path, editor_url=None, shim=shim, extra_env=env_keep)
+    assert proc.returncode == 0, proc.stderr
+    log = calls.read_text()
+    assert "delete gdrive-crypt:editor-backup-20250101T000000Z.db.gz" in log
+    assert "delete gdrive-crypt:editor-backup-20250201T000000Z.db.gz" in log
+    # Match the file prefix, not "editor": tmp_path, in the copy line, is named
+    # after this test.
+    deletes = [ln for ln in log.splitlines() if ln.startswith("delete") and "editor-backup-" in ln]
+    assert len(deletes) == 2, deletes  # 12 off-site, keep 10
+    copies = [ln for ln in log.splitlines() if ln.startswith("copy ")]
+    assert copies and not [ln for ln in copies if "/editor-backup-" in ln], copies

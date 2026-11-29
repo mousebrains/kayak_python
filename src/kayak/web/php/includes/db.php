@@ -102,6 +102,14 @@ function kayak_open_db(string $river, ?string $editor): PDO {
             . 'it must be read-only to PHP (docs/operations.md, host preparation)'
         );
     }
+    // The same fallback would attach an unwritable editor.db read-only: reads
+    // work, and every editor write fails. Refuse that as loudly as the above.
+    if (file_exists($editor) && !is_writable($editor)) {
+        throw new RuntimeException(
+            "split mode: the editor database $editor is not writable by this process "
+            . '(docs/operations.md, host preparation)'
+        );
+    }
     // READWRITE without CREATE: SQLite falls back to read-only for a file it
     // can't write (the snapshot) and refuses to create a missing one.
     $options[Pdo\Sqlite::ATTR_OPEN_FLAGS] = Pdo\Sqlite::OPEN_READWRITE;

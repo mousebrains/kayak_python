@@ -123,6 +123,16 @@ normalize_rendered() {
         "$1"
 }
 
+# /etc/kayak/env: the separation-C switch (docs/operations.md, "Splitting the
+# editor tables out") uncomments the template's WEB_DB_PATH and
+# EDITOR_DATABASE_URL lines. Compare those two as if uncommented on both sides,
+# so the switch isn't drift (it would fail this check every week) while a
+# different value, or any other change, still is.
+TOGGLED_ENV="/etc/kayak/env"
+normalize_toggled() {
+    sed -E 's%^#[[:space:]]*((WEB_DB_PATH|EDITOR_DATABASE_URL)=)%\1%' "$1"
+}
+
 log()  { printf '[drift-check] %s\n' "$*"; }
 warn() { printf '[drift-check] DRIFT: %s\n' "$*"; }
 
@@ -157,6 +167,16 @@ check_one() {
             return
             ;;
     esac
+    if [ "$install" = "$TOGGLED_ENV" ]; then
+        if diff -q <(normalize_toggled "$repo_abs") <(normalize_toggled "$install") >/dev/null 2>&1; then
+            ok=$((ok + 1))
+            return
+        fi
+        warn "DIFFERS (split-mode lines compared uncommented): $install vs $repo_rel"
+        diff -u <(normalize_toggled "$repo_abs") <(normalize_toggled "$install") || true
+        drift=$((drift + 1))
+        return
+    fi
     if cmp -s "$repo_abs" "$install"; then
         ok=$((ok + 1))
         return

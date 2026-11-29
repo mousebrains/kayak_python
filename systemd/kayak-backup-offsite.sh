@@ -75,9 +75,11 @@ mapfile -t ebackups < <(ls -1r "$BACKUP_DIR"/editor-backup-[0-9]*T[0-9]*Z.db.gz 
 if [[ ${#ebackups[@]} -gt 0 ]]; then
     rclone copy "${ebackups[0]}" "${REMOTE}:" --quiet
     echo "Uploaded $(basename "${ebackups[0]}") to ${REMOTE}:"
-    mapfile -t eoffsite < <(rclone lsf "${REMOTE}:" --include 'editor-backup-*.db.gz' --files-only 2>/dev/null | sort -r)
-    for ((i=KEEP; i<${#eoffsite[@]}; i++)); do
-        echo "Removing old off-host: ${eoffsite[$i]}"
-        rclone delete "${REMOTE}:${eoffsite[$i]}"
-    done
 fi
+# Pruned even when no new editor backup was made (say, after a rollback ended
+# split mode), so the off-site PII copies don't outlive the KEEP window.
+mapfile -t eoffsite < <(rclone lsf "${REMOTE}:" --include 'editor-backup-*.db.gz' --files-only 2>/dev/null | sort -r)
+for ((i=KEEP; i<${#eoffsite[@]}; i++)); do
+    echo "Removing old off-host: ${eoffsite[$i]}"
+    rclone delete "${REMOTE}:${eoffsite[$i]}"
+done

@@ -23,11 +23,14 @@ import argparse
 import grp
 import json
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
 
 from pydantic import SecretStr
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 from kayak.config import KayakConfig, require_explicit_site_url_for_publishable_dataset
 from kayak.dataset.license import load_data_license
@@ -84,14 +87,62 @@ def addArgs(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
     )
 
 
+def _river_layout(cfg: KayakConfig) -> str | None:
+    """Whether kayak.db still holds the editor tables: "single", "split", or None.
+
+    None when it can't tell: no such file yet, not SQLite, or no river tables (a
+    database before init-db).
+    """
+    try:
+        url = make_url(cfg.database_url)
+    except ArgumentError:
+        return None
+    if url.get_backend_name() != "sqlite" or not url.database or url.database == ":memory:":
+        return None
+    path = Path(url.database)
+    if not path.is_file():
+        return None
+    try:
+        con = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return None
+    if "reach" not in names:
+        return None
+    return "single" if "editor" in names else "split"
+
+
 def _split_mode_keys(cfg: KayakConfig) -> dict[str, str]:
     """PHP's split-mode key (``editor_database_path``), or nothing for one database.
 
     PHP reads river data from the web snapshot in split mode, so split mode
     without ``WEB_DB_PATH`` is refused (docs/PLAN_db_split_web_readonly.md).
+
+    The mode must also match kayak.db itself, since a mismatch takes every
+    database page down: a one-database config after the split sends PHP to
+    kayak.db, which has no editor tables and which kayak-web can no longer
+    read; a split config after a rollback keeps PHP writing an editor.db
+    nothing else reads. Both happen with a shell that didn't, or no longer
+    should, export /etc/kayak/env's two settings.
     """
+    layout = _river_layout(cfg)
     if cfg.editor_database_url is None:
+        if layout == "split":
+            raise RuntimeError(
+                "kayak.db has no editor tables (it has been split), but EDITOR_DATABASE_URL "
+                "is unset: this config would send PHP to kayak.db. Export /etc/kayak/env "
+                "first: set -a; . /etc/kayak/env; set +a"
+            )
         return {}
+    if layout == "single":
+        raise RuntimeError(
+            "EDITOR_DATABASE_URL is set, but kayak.db still holds the editor tables (not "
+            "split yet, or the split was undone). If this shell exported /etc/kayak/env "
+            "before a rollback: unset WEB_DB_PATH EDITOR_DATABASE_URL"
+        )
     if cfg.web_db_path is None:
         raise RuntimeError(
             "EDITOR_DATABASE_URL is set but WEB_DB_PATH is not: in split mode PHP "

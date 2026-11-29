@@ -21,9 +21,13 @@
 set -euo pipefail
 
 # Path indirection — sourced /etc/kayak/env overrides; otherwise the
-# default keeps the dev shell working without the file present.
+# default keeps the dev shell working without the file present. Exported
+# (set -a), as kayak-deploy and the units' EnvironmentFile= do, so the levels
+# commands below see it too: in split mode (separation C) emit-config needs
+# WEB_DB_PATH and EDITOR_DATABASE_URL, and refuses a one-database config for a
+# split kayak.db rather than send PHP to it.
 : "${KAYAK_HOME:=/home/pat}"
-[ -r /etc/kayak/env ] && . /etc/kayak/env
+if [ -r /etc/kayak/env ]; then set -a; . /etc/kayak/env; set +a; fi
 
 REPO="${KAYAK_HOME}/kayak"
 VENV_PIP="${KAYAK_HOME}/.venv/bin/pip"

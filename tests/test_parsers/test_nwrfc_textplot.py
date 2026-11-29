@@ -396,3 +396,41 @@ class TestNWRFCTextPlotZoneRefusal:
         errors = [r for r in caplog.records if "names no known timezone" in r.getMessage()]
         assert len(errors) == 1
         assert "UNMW" in errors[0].getMessage()
+
+
+def test_rows_without_a_recognised_header_are_logged(session, caplog):
+    # e.g. NWRFC moves the header into <th> cells: nothing can be stored, and
+    # that must reach the log, not just leave the gauge stale.
+    page = TEXTPLOT_FLOW.replace(
+        "<tr><td>Date/Time (PDT)</td><td>Discharge</td><td>Date/Time (PDT)</td><td>Discharge</td></tr>",
+        "<tr><th>Date/Time (PDT)</th><th>Discharge</th><th>Date/Time (PDT)</th><th>Discharge</th></tr>",
+    )
+    assert page != TEXTPLOT_FLOW
+    src = _make_source(session, name="th-header")
+    parser = NWRFCTextPlotParser(
+        url="https://www.nwrfc.noaa.gov/station/flowplot/textPlot.cgi?id=THHW&pe=QR",
+        session=session,
+        source_id=src.id,
+    )
+    with caplog.at_level("ERROR"):
+        assert parser.parse(page) == 0
+    errors = [r for r in caplog.records if "no header row recognised" in r.getMessage()]
+    assert len(errors) == 1 and "THHW" in errors[0].getMessage()
+
+
+def test_a_one_letter_zone_marker_is_not_a_timezone(session, caplog):
+    # TIMEZONE_OFFSETS also holds USBR's one-letter codes; "(P)" isn't a label
+    # NWRFC prints, and reading it as one would shift every row.
+    page = TEXTPLOT_FLOW.replace(
+        "Date/Time (PDT)</td><td>Discharge</td><td>", "Date/Time (P)</td><td>Discharge</td><td>", 1
+    )
+    assert "(P)" in page
+    src = _make_source(session, name="one-letter")
+    parser = NWRFCTextPlotParser(
+        url="https://www.nwrfc.noaa.gov/station/flowplot/textPlot.cgi?id=ONEW&pe=QR",
+        session=session,
+        source_id=src.id,
+    )
+    with caplog.at_level("ERROR"):
+        assert parser.parse(page) == 0
+    assert any("names no known timezone" in r.getMessage() for r in caplog.records)

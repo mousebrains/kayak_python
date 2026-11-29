@@ -152,3 +152,40 @@ def test_missing_source_or_directory_is_an_error(tmp_path: Path, source: Path) -
         publish(tmp_path / "nope.db", tmp_path / "web.db", min_free_after=0)
     with pytest.raises(SnapshotError, match="does not exist"):
         publish(source, tmp_path / "missing-dir" / "web.db", min_free_after=0)
+
+
+# --- never over a live database (the snapshot replaces dest by a rename) ------
+
+
+def test_publishing_over_the_source_is_refused(source: Path, tmp_path: Path) -> None:
+    before = source.read_bytes()
+    with pytest.raises(SnapshotError, match="over the source database"):
+        publish(source, source)
+    alias = tmp_path / "alias"
+    alias.symlink_to(tmp_path)
+    with pytest.raises(SnapshotError, match="over the source database"):
+        publish(source, alias / "kayak.db")
+    assert source.read_bytes() == before
+
+
+def test_publishing_over_an_editor_db_is_refused(source: Path, dest: Path) -> None:
+    editor = dest.with_name("editor.db")
+    con = sqlite3.connect(editor)
+    con.execute("PRAGMA journal_mode = WAL")
+    con.execute("CREATE TABLE editor (id INTEGER PRIMARY KEY, email TEXT)")
+    con.execute("INSERT INTO editor (email) VALUES ('kept@example.invalid')")
+    con.commit()
+    con.close()
+    with pytest.raises(SnapshotError, match="holds editor tables"):
+        publish(source, editor)
+    con = sqlite3.connect(editor)
+    assert con.execute("SELECT email FROM editor").fetchall() == [("kept@example.invalid",)]
+    con.close()
+
+
+def test_a_non_database_file_at_dest_is_replaced(source: Path, dest: Path) -> None:
+    dest.write_bytes(b"not a database")
+    publish(source, dest)
+    con = sqlite3.connect(dest)
+    assert con.execute("SELECT count(*) FROM state").fetchone() == (2,)
+    con.close()

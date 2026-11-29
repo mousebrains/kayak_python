@@ -101,3 +101,52 @@ def test_workflow_and_script_agree_on_the_files_they_own() -> None:
     assert set(diff.group(1).split()) == owned
     assert set(commit.group(1).split()) == owned
     assert {f.strip() for f in allowed.group(1).split("|")} == owned
+
+
+def _rev_guard() -> str:
+    """The push job's Python check of the patched .pre-commit-config.yaml."""
+    push = _workflow("dependabot-locks.yml")["jobs"]["push"]
+    run = next(s["run"] for s in _steps(push) if s.get("name") == "Commit and push")
+    m = re.search(r"python3 - <<'PY'\n(.*?)\n\s*PY\n", run, re.S)
+    assert m, "the push job no longer checks the pre-commit diff"
+    return "\n".join(line.removeprefix("          ") for line in m.group(1).splitlines())
+
+
+def _guard_on(tmp_path: Path, edit: Any) -> subprocess.CompletedProcess[str]:
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    cfg = repo / ".pre-commit-config.yaml"
+    cfg.write_text((_ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "."], check=True)
+    subprocess.run([*git, "commit", "-qm", "base"], check=True)
+    cfg.write_text(edit(cfg.read_text(encoding="utf-8")), encoding="utf-8")
+    return subprocess.run(
+        ["python3", "-c", _rev_guard()], cwd=repo, capture_output=True, text=True, timeout=30
+    )
+
+
+def test_the_push_job_accepts_a_ruff_and_mypy_rev_bump(tmp_path: Path) -> None:
+    def bump(text: str) -> str:
+        text = re.sub(r"(ruff-pre-commit\n\s+rev: )v\S+", r"\1v9.9.9", text)
+        return re.sub(r"(mirrors-mypy\n\s+rev: )v\S+", r"\1v9.9.9", text)
+
+    proc = _guard_on(tmp_path, bump)
+    assert proc.returncode == 0, proc.stderr
+
+
+def test_the_push_job_refuses_any_other_pre_commit_change(tmp_path: Path) -> None:
+    # A hook added by the patch would run on every developer's machine.
+    added = _guard_on(tmp_path, lambda t: t + "\n  - repo: local\n    hooks:\n      - id: x\n")
+    assert added.returncode != 0 and "beyond the ruff and mypy revs" in added.stderr
+
+    other_rev = _guard_on(
+        tmp_path / "b", lambda t: re.sub(r"(gitleaks\n\s+rev: )v\S+", r"\1v0.0.1", t)
+    )
+    assert other_rev.returncode != 0
+
+    not_a_version = _guard_on(
+        tmp_path / "c", lambda t: re.sub(r"(ruff-pre-commit\n\s+rev: )v\S+", r"\1main", t)
+    )
+    assert not_a_version.returncode != 0 and "isn't a version" in not_a_version.stderr

@@ -76,3 +76,40 @@ def test_unrelated_line_is_untouched(tmp_path: Path) -> None:
     # Only the two rendered directives are masked; everything else is verbatim.
     line = "add_header X-Frame-Options DENY;\n"
     assert _normalize(line, tmp_path) == line
+
+
+def _toggled(text: str, tmp_path: Path, name: str) -> str:
+    """Run the script's ``normalize_toggled`` (the /etc/kayak/env comparison)."""
+    fixture = tmp_path / name
+    fixture.write_text(text, encoding="utf-8")
+    proc = subprocess.run(
+        [
+            "bash",
+            "-c",
+            f'KAYAK_DRIFT_LIB=1 REPO={REPO} source "{SCRIPT}"; normalize_toggled "{fixture}"',
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return proc.stdout
+
+
+def test_the_split_switch_is_not_env_drift(tmp_path: Path) -> None:
+    # The template ships the two separation-C lines commented; the switch
+    # uncomments them in /etc/kayak/env. That must not fail the weekly check.
+    template = (REPO / "deploy" / "kayak-env.example").read_text(encoding="utf-8")
+    assert "# WEB_DB_PATH=" in template and "# EDITOR_DATABASE_URL=" in template
+    switched = template.replace("# WEB_DB_PATH=", "WEB_DB_PATH=").replace(
+        "# EDITOR_DATABASE_URL=", "EDITOR_DATABASE_URL="
+    )
+    assert _toggled(template, tmp_path, "a") == _toggled(switched, tmp_path, "b")
+
+
+def test_a_different_split_value_is_still_env_drift(tmp_path: Path) -> None:
+    template = (REPO / "deploy" / "kayak-env.example").read_text(encoding="utf-8")
+    elsewhere = template.replace(
+        "# WEB_DB_PATH=/var/cache/kayak/web/web.db", "WEB_DB_PATH=/tmp/web.db"
+    )
+    assert elsewhere != template
+    assert _toggled(template, tmp_path, "a") != _toggled(elsewhere, tmp_path, "b")
