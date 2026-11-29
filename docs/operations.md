@@ -217,13 +217,19 @@ sudo "$R/venv/bin/levels" render-serving --out-dir /run/kayak-serving
 
 # The snapshot directory: kayak-web reads it. The snapshot is replaced by a
 # rename every publish, so kayak-web's read comes from the default ACL, which
-# each new copy inherits.
+# each new copy inherits (publish's chmod 0640 leaves the ACL mask at r).
 sudo install -d -o pat -g pat -m 750 /var/cache/kayak/web
-sudo setfacl -m u:kayak-web:rx -d -m u:kayak-web:r /var/cache/kayak/web
+sudo setfacl -m u:kayak-web:rx /var/cache/kayak/web
+sudo setfacl -d -m u:kayak-web:r /var/cache/kayak/web
 
-# The editor directory: kayak-web reads and writes editor.db and its -wal/-shm.
+# The editor directory: kayak-web reads and writes editor.db and its -wal/-shm,
+# as SETUP.md's /home/pat/DB grants do. SQLite deletes the sidecars at the last
+# close and whoever opens next recreates them, so either side may own them: the
+# default entry for pat keeps pat's units able to write ones kayak-web created.
 install -d -m 770 /home/pat/DB-web
-setfacl -m u:kayak-web:rwx -d -m u:kayak-web:rw /home/pat/DB-web
+setfacl -m u:kayak-web:rwx /home/pat/DB-web
+setfacl -d -m u:kayak-web:rw /home/pat/DB-web
+setfacl -d -m u:pat:rw /home/pat/DB-web
 ```
 
 **Rehearse on a backup copy first**, the way drill 1 in `docs/drills.md` does:
@@ -241,9 +247,14 @@ sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y
 
 # 3. Move the editor tables. The dry run reports the counts; the real run
 #    verifies every row before renaming the originals to zz_migrated_*.
-install -d -m 770 /home/pat/DB-web
+#    /home/pat/DB-web comes from the host preparation above, ACLs and all.
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db
+#    SQLite created editor.db 0644, and under a default ACL those group bits
+#    become the mask, so the inherited kayak-web:rw only reads. Set it outright
+#    (that recomputes the mask); new sidecars copy the file's mode from here on.
+setfacl -m u:kayak-web:rw /home/pat/DB-web/editor.db
+getfacl -p /home/pat/DB-web/editor.db | grep -q '^user:kayak-web:rw-$' && echo "ok: kayak-web can write editor.db"
 
 # 4. Switch the config: add both lines to /etc/kayak/env (sudo), then publish
 #    the snapshot and give PHP the new runtime config.
@@ -253,11 +264,22 @@ set -a; . /etc/kayak/env; set +a
 levels publish-web-db
 levels emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
 
-# 5. Take away PHP's write access to the river DB: the point of the split.
-#    Remove kayak-web's entries on kayak.db and its sidecars, and the DB
-#    directory's own and default ACL entries.
+# 5. Take away PHP's access to the river DB: the point of the split. Remove
+#    kayak-web's entries on kayak.db and its sidecars, and the DB directory's own
+#    and default entries (and www-data's, if the pre-kayak-web ones are still
+#    there).
 setfacl -x u:kayak-web /home/pat/DB/kayak.db*
-setfacl -x u:kayak-web -d -x u:kayak-web /home/pat/DB
+setfacl -x u:kayak-web /home/pat/DB
+setfacl -d -x u:kayak-web /home/pat/DB
+#    An ACL entry isn't the only way in. A sidecar kayak-web created is still its
+#    own, and a WAL it can write is replayed into kayak.db by the next opener; and
+#    until step 7 kayak.db still holds the editor PII in zz_migrated_*. So no file
+#    may be kayak-web's, and "other" gets nothing on the directory.
+find /home/pat/DB -user kayak-web          # must print nothing; else, with every
+                                           # writer stopped: sudo chown pat:pat <file>
+chmod o-rwx /home/pat/DB
+getfacl -p /home/pat/DB /home/pat/DB/kayak.db | grep -E 'kayak-web|www-data'   # must print nothing
+stat -c '%A' /home/pat/DB                  # must end in ---
 levels validate-config   # the split paths sit inside the sandboxed dirs
 
 # 6. Restart PHP and the timers that were active; then check an editor sign-in,
