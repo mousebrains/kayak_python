@@ -205,6 +205,14 @@ two settings point inside those directories.
 **Host preparation**, once a release with all of that is deployed:
 
 ```bash
+# Install the updated base units from the live tree: the backup units now grant
+# -/home/pat/DB-web, and without it the first backup after the switch fails
+# (SQLite writes editor.db's -shm even to read it). Like the backup scripts,
+# these come from /home/pat/kayak, so `git pull` it on main first. Note that
+# install.service.sh also enables and starts every timer in its TIMERS list, so
+# a timer you stopped on purpose (systemctl list-timers shows which) comes back.
+sudo /home/pat/kayak/systemd/install.service.sh
+
 # Re-render the unit drop-ins and the FPM open_basedir from the deployed release
 # (they now grant the two dirs; until this, the config-drift check reports them as
 # drifted). R is the active release, as in "Running the worker" below.
