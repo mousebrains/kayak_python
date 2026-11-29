@@ -153,6 +153,27 @@ jobs:
             esac
           done
           git apply "$PATCH"
+          # ...and in .pre-commit-config.yaml, nothing but the ruff and mypy revs,
+          # the only lines regen-locks.sh rewrites: any other change could add a
+          # hook, which runs code on every developer's machine.
+          python3 - <<'PY'
+          import re, subprocess, sys
+          REPOS = ("astral-sh/ruff-pre-commit", "pre-commit/mirrors-mypy")
+          def revs(text):
+              return [re.search(rf"repo: https://github\.com/{re.escape(r)}\n\s+rev: (\S+)", text) for r in REPOS]
+          def blank(text):
+              for r in REPOS:
+                  text = re.sub(rf"(repo: https://github\.com/{re.escape(r)}\n\s+rev: )\S+", r"\1@@REV@@", text)
+              return text
+          head = subprocess.run(["git", "show", "HEAD:.pre-commit-config.yaml"],
+                                capture_output=True, text=True, check=True).stdout
+          new = open(".pre-commit-config.yaml", encoding="utf-8").read()
+          if blank(head) != blank(new):
+              sys.exit("::error::the patch changes .pre-commit-config.yaml beyond the ruff and mypy revs; refusing it")
+          for m in revs(new):
+              if m is None or not re.fullmatch(r"v[0-9][0-9A-Za-z.+-]*", m.group(1)):
+                  sys.exit("::error::the patch sets a ruff or mypy rev that isn't a version; refusing it")
+          PY
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -q -F - -- requirements-prod.lock requirements-build.lock .pre-commit-config.yaml <<'MSG'
