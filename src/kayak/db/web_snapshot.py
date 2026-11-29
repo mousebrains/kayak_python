@@ -101,6 +101,32 @@ def _build_copy(source: Path, tmp: Path) -> tuple[str, ...]:
     return tuple(dropped)
 
 
+def _refuse_a_live_database(source: Path, dest: Path) -> None:
+    """Never publish over a database: *source* itself, or one holding editor tables.
+
+    The snapshot replaces *dest* by a rename, so a *dest* that is (another name
+    for) kayak.db, or editor.db, would be replaced by the stripped copy. The
+    config refuses those values too, but ``--dest`` and old configs bypass it.
+    """
+    if os.path.realpath(dest) == os.path.realpath(source):
+        raise SnapshotError(f"refusing to publish over the source database {source}")
+    if not dest.is_file():
+        return
+    try:
+        con = sqlite3.connect(f"file:{dest}?mode=ro", uri=True)
+        try:
+            names = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        finally:
+            con.close()
+    except sqlite3.DatabaseError:
+        return  # not a SQLite database: nothing to lose by replacing it
+    if names & EDITOR_TABLES:
+        raise SnapshotError(
+            f"refusing to publish over {dest}: it holds editor tables, so it is a live "
+            "database (kayak.db or editor.db), not a snapshot"
+        )
+
+
 def publish(source: Path, dest: Path, *, min_free_after: int | None = None) -> PublishResult:
     """Publish a fresh snapshot of *source* at *dest*. See the module docstring.
 
@@ -112,6 +138,7 @@ def publish(source: Path, dest: Path, *, min_free_after: int | None = None) -> P
         raise SnapshotError(f"source database {source} not found")
     if not dest.parent.is_dir():
         raise SnapshotError(f"snapshot directory {dest.parent} does not exist")
+    _refuse_a_live_database(source, dest)
 
     lock_path = dest.with_name(f".{dest.name}.lock")
     with open(lock_path, "a") as lock:

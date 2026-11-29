@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
 from argparse import Namespace
 from pathlib import Path
@@ -227,6 +228,63 @@ class TestBuildConfigData:
     def test_single_mode_emits_no_editor_path(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("EDITOR_DATABASE_URL", raising=False)
         assert "editor_database_path" not in build_config_data(KayakConfig())
+
+    @staticmethod
+    def _river_db(path: Path, *, with_editor: bool) -> Path:
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE reach (id INTEGER PRIMARY KEY)")
+        if with_editor:
+            con.execute("CREATE TABLE editor (id INTEGER PRIMARY KEY)")
+        con.commit()
+        con.close()
+        return path
+
+    def test_a_one_database_config_for_a_split_db_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # e.g. scripts/deploy.sh or a hand-run emit-config in a shell that never
+        # exported /etc/kayak/env: PHP would be sent to kayak.db, which has no
+        # editor tables and which kayak-web can no longer read.
+        db = self._river_db(tmp_path / "kayak.db", with_editor=False)
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db}")
+        monkeypatch.delenv("EDITOR_DATABASE_URL", raising=False)
+        with pytest.raises(RuntimeError, match="it has been split"):
+            build_config_data(KayakConfig())
+
+    def test_a_split_config_for_an_unsplit_db_is_refused(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # e.g. the rollback's emit-config in the shell that exported the two
+        # settings in step 4: removing them from the file doesn't unset them.
+        db = self._river_db(tmp_path / "kayak.db", with_editor=True)
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db}")
+        monkeypatch.setenv("EDITOR_DATABASE_URL", f"sqlite:///{tmp_path / 'web' / 'editor.db'}")
+        monkeypatch.setenv("WEB_DB_PATH", str(tmp_path / "cache" / "web.db"))
+        with pytest.raises(RuntimeError, match="still holds the editor tables"):
+            build_config_data(KayakConfig())
+
+    def test_matching_modes_pass(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        single = self._river_db(tmp_path / "single.db", with_editor=True)
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{single}")
+        monkeypatch.delenv("EDITOR_DATABASE_URL", raising=False)
+        assert "editor_database_path" not in build_config_data(KayakConfig())
+
+        split = self._river_db(tmp_path / "split.db", with_editor=False)
+        monkeypatch.setenv("DATABASE_URL", f"sqlite:///{split}")
+        monkeypatch.setenv("EDITOR_DATABASE_URL", f"sqlite:///{tmp_path / 'editor.db'}")
+        monkeypatch.setenv("WEB_DB_PATH", str(tmp_path / "web.db"))
+        assert build_config_data(KayakConfig())["editor_database_path"].endswith("editor.db")
+
+    def test_an_empty_or_missing_db_is_not_judged(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        # Before init-db there are no tables to go by.
+        empty = tmp_path / "empty.db"
+        sqlite3.connect(empty).close()
+        for db in (empty, tmp_path / "missing.db"):
+            monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db}")
+            monkeypatch.delenv("EDITOR_DATABASE_URL", raising=False)
+            assert "editor_database_path" not in build_config_data(KayakConfig())
 
     def test_database_path_omitted_for_non_sqlite_url(
         self, monkeypatch: pytest.MonkeyPatch
