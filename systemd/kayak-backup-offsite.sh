@@ -67,3 +67,17 @@ done
 
 remaining=$(rclone lsf "${REMOTE}:" --include 'backup-*.db.gz' --files-only 2>/dev/null | wc -l)
 echo "Off-host backups retained: $remaining (cap: $KEEP)"
+
+# Split mode (separation C): the weekly job also writes editor-backup-*.db.gz,
+# the editor database. Ship the newest and keep the same number off-host. The
+# 'backup-*' patterns above don't match this prefix, so the two sets rotate apart.
+mapfile -t ebackups < <(ls -1r "$BACKUP_DIR"/editor-backup-[0-9]*T[0-9]*Z.db.gz 2>/dev/null)
+if [[ ${#ebackups[@]} -gt 0 ]]; then
+    rclone copy "${ebackups[0]}" "${REMOTE}:" --quiet
+    echo "Uploaded $(basename "${ebackups[0]}") to ${REMOTE}:"
+    mapfile -t eoffsite < <(rclone lsf "${REMOTE}:" --include 'editor-backup-*.db.gz' --files-only 2>/dev/null | sort -r)
+    for ((i=KEEP; i<${#eoffsite[@]}; i++)); do
+        echo "Removing old off-host: ${eoffsite[$i]}"
+        rclone delete "${REMOTE}:${eoffsite[$i]}"
+    done
+fi

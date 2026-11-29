@@ -7,6 +7,7 @@ from argparse import Namespace
 import pytest
 
 from kayak.cli.validate_config import _known_env_names, validate_config
+from kayak.config import KayakConfig
 
 
 def _args(**kw: bool) -> Namespace:
@@ -308,3 +309,45 @@ class TestValidateConfig:
         assert exc.value.code == 0
         err = capsys.readouterr().err
         assert "XYZZY_RANDOM_VAR" not in err
+
+
+class TestSplitPathErrors:
+    """Separation C: the split-mode files must sit in host.yaml's sandboxed dirs."""
+
+    def _cfg(self, **env: str) -> KayakConfig:
+        return KayakConfig(database_url="sqlite:////home/pat/DB/kayak.db", **env)  # type: ignore[arg-type]
+
+    def test_unset_is_fine(self) -> None:
+        from kayak.cli.validate_config import _split_path_errors
+        from kayak.host import HostConfig
+
+        assert _split_path_errors(self._cfg(), HostConfig()) == []
+
+    def test_the_default_locations_pass(self) -> None:
+        from kayak.cli.validate_config import _split_path_errors
+        from kayak.host import HostConfig
+
+        cfg = self._cfg(
+            web_db_path="/var/cache/kayak/web/web.db",
+            editor_database_url="sqlite:////home/pat/DB-web/editor.db",
+        )
+        assert _split_path_errors(cfg, HostConfig()) == []
+
+    def test_files_outside_the_granted_dirs_are_errors(self) -> None:
+        from kayak.cli.validate_config import _split_path_errors
+        from kayak.host import HostConfig
+
+        cfg = self._cfg(
+            web_db_path="/tmp/web.db",
+            editor_database_url="sqlite:////home/pat/DB/editor.db",
+        )
+        errors = _split_path_errors(cfg, HostConfig())
+        assert len(errors) == 2
+        assert "web_db_dir" in errors[0] and "editor_db_dir" in errors[1]
+
+    def test_host_yaml_overrides_are_honoured(self) -> None:
+        from kayak.cli.validate_config import _split_path_errors
+        from kayak.host import HostConfig
+
+        cfg = self._cfg(web_db_path="/srv/web/web.db")
+        assert _split_path_errors(cfg, HostConfig(web_db_dir="/srv/web")) == []

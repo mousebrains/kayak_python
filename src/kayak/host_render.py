@@ -82,14 +82,17 @@ def render_cutover_dropins(h: HostConfig) -> list[CutoverDropIn]:
         # overlay URLs, dropping the map's Obstructions/Dams/Access layers. Read
         # only — the staging dir needs no ReadWritePaths grant (readable under
         # ProtectSystem=strict; only fetch-osmb writes it).
+        # It also publishes the web snapshot (publish-web-db) into web_db_dir.
         (
             "kayak-pipeline",
             ["pipeline"],
             {"OUTPUT_DIR": h.docroot, "MAP_LAYERS_DIR": h.map_layers_dir},
-            [h.docroot, db],
+            [h.docroot, db, f"-{h.web_db_dir}"],
         ),
         ("kayak-decimate", ["decimate"], {}, [db]),
-        ("kayak-editor-retention", ["editor-retention"], {}, [db]),
+        # The editor consumers write editor.db in split mode (editor_db_dir). The
+        # "-" lets systemd skip the grant while that directory doesn't exist.
+        ("kayak-editor-retention", ["editor-retention"], {}, [db, f"-{h.editor_db_dir}"]),
         # fetch-osmb stages map layers into a dir the engine default resolves
         # relative to the install root → relocate to the persistent map-layers dir.
         (
@@ -121,8 +124,18 @@ def render_cutover_dropins(h: HostConfig) -> list[CutoverDropIn]:
         # write the DB (run-once clones kayak_data to a private tmp; reconcile reads
         # the PR API); DATASET_DIR is pinned harmlessly — neither reads it, and the
         # deploy hook's mark-deployed is a separate path against the live clone.
-        ("kayak-editor-bridge-run", ["editor-bridge", "run-once"], {}, [db]),
-        ("kayak-editor-bridge-reconcile", ["editor-bridge", "reconcile"], {}, [db]),
+        (
+            "kayak-editor-bridge-run",
+            ["editor-bridge", "run-once"],
+            {},
+            [db, f"-{h.editor_db_dir}"],
+        ),
+        (
+            "kayak-editor-bridge-reconcile",
+            ["editor-bridge", "reconcile"],
+            {},
+            [db, f"-{h.editor_db_dir}"],
+        ),
     ]
 
     dropins: list[CutoverDropIn] = []
@@ -194,6 +207,9 @@ def render_fpm_open_basedir(h: HostConfig) -> str:
         h.docroot,
         f"{h.service_home}/var",
         f"{h.service_home}/DB",
+        # Split mode (separation C): the snapshot PHP reads and editor.db it writes.
+        h.web_db_dir,
+        h.editor_db_dir,
         f"{h.service_home}/logs",
         RUNTIME_CONFIG_PATH,
         f"{h.release_root}/releases",

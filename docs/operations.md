@@ -194,21 +194,43 @@ to undo, repeat steps 2–5 moving them back over `kayak.db`. Delete them, and
 
 ## Splitting the editor tables out (separation C)
 
-**Prepared, not yet runnable.** This is stage 4 of
-`docs/PLAN_db_split_web_readonly.md`: after it, PHP reads river data from a
-read-only snapshot and can write only `editor.db`. The code is in place
-(`levels publish-web-db`, split mode, `levels split-editor-db`). The host
-changes below come first, in their own PR:
+Stage 4 of `docs/PLAN_db_split_web_readonly.md`: after it, PHP reads river
+data from a read-only snapshot and can write only `editor.db`. Not yet run.
+Everything below ships in the engine: `levels publish-web-db`, split mode,
+`levels split-editor-db`, the unit grants and PHP-FPM `open_basedir` entries for
+`HostConfig.web_db_dir` (`/var/cache/kayak/web`) and `editor_db_dir`
+(`/home/pat/DB-web`), the editor backups, and a `validate-config` check that the
+two settings point inside those directories.
 
-- **Units.** Every `kayak-*` unit runs `ProtectSystem=strict` with narrow
-  `ReadWritePaths`. The pipeline needs the snapshot directory
-  (`/var/cache/kayak/web/`), and the editor-bridge and retention units need
-  `/home/pat/DB-web/`. The hourly, weekly and off-site backups must cover
-  `editor.db` too; it holds the editor PII.
-- **PHP-FPM (`kayak-web`).** Grant read on the snapshot and `rwx` on `DB-web/`.
-  Remove its write access to `/home/pat/DB`, including the directory's default
-  ACL, which grants `kayak-web` rw on every new file there.
-- **`deploy/kayak-env.example`** documents `WEB_DB_PATH` and `EDITOR_DATABASE_URL`.
+**Host preparation**, once a release with all of that is deployed:
+
+```bash
+# Re-render the unit drop-ins and the FPM open_basedir from the deployed release
+# (they now grant the two dirs; until this, the config-drift check reports them as
+# drifted). R is the active release, as in "Running the worker" below.
+R=$(readlink -f /opt/kayak/current)
+sudo "$R/venv/bin/levels" render-units --out-dir /etc/systemd/system
+sudo systemctl daemon-reload
+sudo "$R/venv/bin/levels" render-serving --out-dir /run/kayak-serving
+#    Install fpm-open-basedir.conf into the pool as deploy/INSTALL-paired-release.md
+#    describes, then: sudo systemctl reload php8.4-fpm
+
+# The snapshot directory: kayak-web reads it. The snapshot is replaced by a
+# rename every publish, so kayak-web's read comes from the default ACL, which
+# each new copy inherits (publish's chmod 0640 leaves the ACL mask at r).
+sudo install -d -o pat -g pat -m 750 /var/cache/kayak/web
+sudo setfacl -m u:kayak-web:rx /var/cache/kayak/web
+sudo setfacl -d -m u:kayak-web:r /var/cache/kayak/web
+
+# The editor directory: kayak-web reads and writes editor.db and its -wal/-shm,
+# as SETUP.md's /home/pat/DB grants do. SQLite deletes the sidecars at the last
+# close and whoever opens next recreates them, so either side may own them: the
+# default entry for pat keeps pat's units able to write ones kayak-web created.
+install -d -m 770 /home/pat/DB-web
+setfacl -m u:kayak-web:rwx /home/pat/DB-web
+setfacl -d -m u:kayak-web:rw /home/pat/DB-web
+setfacl -d -m u:pat:rw /home/pat/DB-web
+```
 
 **Rehearse on a backup copy first**, the way drill 1 in `docs/drills.md` does:
 decompress the newest hourly backup into a private scratch directory, then run
@@ -225,9 +247,14 @@ sqlite3 /home/pat/DB/kayak.db ".backup /home/pat/restore/pre-split-$(date -u +%Y
 
 # 3. Move the editor tables. The dry run reports the counts; the real run
 #    verifies every row before renaming the originals to zz_migrated_*.
-install -d -m 770 /home/pat/DB-web
+#    /home/pat/DB-web comes from the host preparation above, ACLs and all.
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db --dry-run
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db
+#    SQLite created editor.db 0644, and under a default ACL those group bits
+#    become the mask, so the inherited kayak-web:rw only reads. Set it outright
+#    (that recomputes the mask); new sidecars copy the file's mode from here on.
+setfacl -m u:kayak-web:rw /home/pat/DB-web/editor.db
+getfacl -p /home/pat/DB-web/editor.db | grep -q '^user:kayak-web:rw-$' && echo "ok: kayak-web can write editor.db"
 
 # 4. Switch the config: add both lines to /etc/kayak/env (sudo), then publish
 #    the snapshot and give PHP the new runtime config.
@@ -237,17 +264,38 @@ set -a; . /etc/kayak/env; set +a
 levels publish-web-db
 levels emit-config --dry-run | sudo -n /usr/local/sbin/kayak-install-runtime-config
 
-# 5. Restart PHP and the timers that were active; then check an editor sign-in,
+# 5. Take away PHP's access to the river DB: the point of the split. Remove
+#    kayak-web's entries on kayak.db and its sidecars, and the DB directory's own
+#    and default entries (and www-data's, if the pre-kayak-web ones are still
+#    there).
+setfacl -x u:kayak-web /home/pat/DB/kayak.db*
+setfacl -x u:kayak-web /home/pat/DB
+setfacl -d -x u:kayak-web /home/pat/DB
+#    An ACL entry isn't the only way in. A sidecar kayak-web created is still its
+#    own, and a WAL it can write is replayed into kayak.db by the next opener; and
+#    until step 7 kayak.db still holds the editor PII in zz_migrated_*. So no file
+#    may be kayak-web's, and "other" gets nothing on the directory.
+find /home/pat/DB -user kayak-web          # must print nothing; else, with every
+                                           # writer stopped: sudo chown pat:pat <file>
+chmod o-rwx /home/pat/DB
+getfacl -p /home/pat/DB /home/pat/DB/kayak.db | grep -E 'kayak-web|www-data'   # must print nothing
+stat -c '%A' /home/pat/DB                  # must end in ---
+levels validate-config   # the split paths sit inside the sandboxed dirs
+
+# 6. Restart PHP and the timers that were active; then check an editor sign-in,
 #    a review page and a gauge page, and that `scripts/health-check.sh` reports
 #    "web snapshot fresh".
 sudo systemctl start php8.4-fpm
 sudo systemctl start $(sed 's/\.service$/.timer/' /home/pat/restore/active-timers)
 
-# 6. After a clean week, drop the leftovers (zeroing their pages):
+# 7. After a clean week, drop the leftovers (zeroing their pages):
 levels split-editor-db --editor-db /home/pat/DB-web/editor.db --drop-migrated
 ```
 
-**Rollback** at any point before step 6: stop every writer, run
+**Rollback** at any point before step 7: stop every writer, give `kayak-web` back
+its ACL entries on `/home/pat/DB` (`setfacl -m u:kayak-web:rwx -d -m
+u:kayak-web:rw /home/pat/DB` and `setfacl -m u:kayak-web:rw
+/home/pat/DB/kayak.db*`), run
 `levels split-editor-db --editor-db /home/pat/DB-web/editor.db --undo`, which
 copies `editor.db`'s current rows back (nothing written since the switch is
 lost), remove the two lines from `/etc/kayak/env`, re-run the `emit-config`

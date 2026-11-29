@@ -126,6 +126,16 @@ class HostConfig(BaseModel):
     map_layers_dir: str = "/home/pat/kayak/var/osmb"
     gauge_metadata_cache: str = "/home/pat/kayak/Gauge-metadata-cache/gauges.db"
 
+    # --- separation C (docs/PLAN_db_split_web_readonly.md) ---
+    # The directories that hold the web tier's read-only river snapshot
+    # (WEB_DB_PATH) and, in split mode, the editor database (EDITOR_DATABASE_URL).
+    # The renderers grant them to the units that write them and add them to
+    # PHP-FPM's open_basedir; the unit grants carry systemd's "-" prefix, so a host
+    # that hasn't split yet is unaffected. validate-config checks that those two
+    # values, set in /etc/kayak/env, point inside these directories.
+    web_db_dir: str = "/var/cache/kayak/web"
+    editor_db_dir: str = "/home/pat/DB-web"
+
     # --- backup policy (S8) ---
     backup_dir: str = "/home/pat/backups"
     offsite_remote: str = "gdrive-crypt"
@@ -156,6 +166,8 @@ class HostConfig(BaseModel):
         "release_root",
         "map_layers_dir",
         "gauge_metadata_cache",
+        "web_db_dir",
+        "editor_db_dir",
     )
     @classmethod
     def _abs_path(cls, v: str) -> str:

@@ -298,6 +298,9 @@ sudo setfacl -R -m u:kayak-web:rX /var/cache/kayak/docroot    # data files PHP r
 sudo setfacl -R -d -m u:kayak-web:rX /var/cache/kayak/docroot
 sudo setfacl -m u:kayak-web:r /etc/kayak/runtime-config.json  # until the next emit-config
                                                               # re-installs it root:kayak-web
+# Split mode (separation C) replaces the /home/pat/DB grants with a read-only
+# snapshot dir and /home/pat/DB-web; see docs/operations.md § "Splitting the
+# editor tables out".
 
 # 3. switch the pool user
 sudo install -m 0644 -o root -g root deploy/kayak-fpm-pool-user.conf \
