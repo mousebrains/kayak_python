@@ -62,6 +62,24 @@ class BaseParser(ABC):
     # skipped by ``levels fetch`` and handled by a dedicated step (the shared
     # async client is GET-only) — see ``levels fetch-licor``.
     transport: str = "GET"
+    # Set by parsers whose endpoint takes a request window (wa.gov's ReadDataV2
+    # PeriodStart/PeriodEnd). ``levels fetch`` then looks up the newest stored
+    # observation of the URL's most-behind source and passes it to
+    # ``request_url`` as ``latest``, so the window covers any gap.
+    wants_latest_observation: bool = False
+
+    @classmethod
+    def request_url(cls, url: str, *, latest: datetime | None, now: datetime) -> str:
+        """Return the URL to GET this run, given the dataset's ``fetch_url.url``.
+
+        The default returns ``url`` unchanged. A parser overrides this when the
+        endpoint needs per-run parameters such as a date window. The dataset URL
+        stays the declarative identity (``raw_url``: the saved-file path for
+        ``--input-dir`` / ``--output-dir``); only the request uses the result.
+        ``latest`` is None unless ``wants_latest_observation`` is set, and also
+        when a source has no observations yet. ``now`` is tz-aware UTC.
+        """
+        return url
 
     def __init__(
         self,

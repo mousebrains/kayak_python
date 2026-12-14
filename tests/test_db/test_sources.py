@@ -10,7 +10,7 @@ from kayak.db.models import (
     LatestObservation,
     Source,
 )
-from kayak.db.sources import find_orphan_sources
+from kayak.db.sources import find_orphan_sources, oldest_latest_observation
 
 
 def _mk_fetch_url(session, url: str, *, is_active: bool = True) -> FetchUrl:
@@ -116,3 +116,28 @@ class TestFindOrphanSources:
         assert rows[0].latest_obs is not None
         # The freshest is `now` (gauge), not 2h ago (flow).
         assert abs((rows[0].latest_obs - now.replace(tzinfo=None)).total_seconds()) < 1
+
+
+class TestOldestLatestObservation:
+    def test_empty_source_list_is_none(self, session):
+        assert oldest_latest_observation(session, []) is None
+
+    def test_source_without_observations_is_none(self, session):
+        a = _mk_source(session, "a")
+        b = _mk_source(session, "b")
+        _mk_latest_obs(session, a.id, datetime(2026, 12, 13, 12, 0))
+        assert oldest_latest_observation(session, [a.id, b.id]) is None
+
+    def test_oldest_of_each_sources_newest(self, session):
+        """Per source: the newest across data types. Across sources: the oldest."""
+        a = _mk_source(session, "a")
+        b = _mk_source(session, "b")
+        _mk_latest_obs(session, a.id, datetime(2026, 12, 1), data_type=DataType.flow)
+        _mk_latest_obs(session, a.id, datetime(2026, 12, 13), data_type=DataType.gauge)
+        _mk_latest_obs(session, b.id, datetime(2026, 11, 29, 20, 0))
+        assert oldest_latest_observation(session, [a.id, b.id]) == datetime(2026, 11, 29, 20, 0)
+
+    def test_duplicate_ids_counted_once(self, session):
+        a = _mk_source(session, "a")
+        _mk_latest_obs(session, a.id, datetime(2026, 12, 13))
+        assert oldest_latest_observation(session, [a.id, a.id]) == datetime(2026, 12, 13)
