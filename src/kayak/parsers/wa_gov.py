@@ -60,7 +60,17 @@ _UNUSABLE_GRADE = -2
 # newest stored observation, but never more than _MAX_LOOKBACK. Each end is
 # then padded by a calendar day: the period is in Ecology's PST dates, so the
 # padding covers the 8-hour UTC offset and gives a day of overlap.
+#
+# Once a day (the run in _REFRESH_HOUR_UTC; the pipeline runs hourly) the
+# window reaches back _REFRESH_LOOKBACK instead. That picks up points Ecology
+# posts late (e.g. a logger download after a site visit fills an upstream
+# telemetry hole, after newer points have already landed) and edits to recent
+# provisional data. The old water-year files caught both on every run. 28
+# days plus the pad stays inside decimate's 30-day keep-everything window, so
+# the refresh never re-inserts points decimate has already thinned.
 _MIN_LOOKBACK = timedelta(days=1)
+_REFRESH_LOOKBACK = timedelta(days=28)
+_REFRESH_HOUR_UTC = 11  # 03:12 PST with the pipeline at *:12
 _MAX_LOOKBACK = timedelta(days=60)
 _PAD = timedelta(days=1)
 _PERIOD_KEYS = frozenset({"periodstart", "periodend"})
@@ -77,14 +87,16 @@ class WaGovParser(BaseParser):
     def request_url(cls, url: str, *, latest: datetime | None, now: datetime) -> str:
         """Add this run's ``PeriodStart`` / ``PeriodEnd`` to the dataset URL.
 
-        The window starts a day back, or at ``latest`` if that is older, so a
-        gap left by an outage fills on the next run. It reaches back at most
+        The window starts a day back (``_REFRESH_LOOKBACK`` in the daily
+        refresh hour), or at ``latest`` if that is older, so a gap left by an
+        outage fills on the next run. It reaches back at most
         ``_MAX_LOOKBACK``. ``latest`` is None for a source with no
         observations; that also gets the full ``_MAX_LOOKBACK``. Any period
         already in the URL is replaced.
         """
         oldest = now - _MAX_LOOKBACK
-        start = now - _MIN_LOOKBACK
+        lookback = _REFRESH_LOOKBACK if now.hour == _REFRESH_HOUR_UTC else _MIN_LOOKBACK
+        start = now - lookback
         if latest is None:
             start = oldest
         else:

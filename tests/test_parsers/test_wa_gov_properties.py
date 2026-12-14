@@ -3,8 +3,9 @@
 Invariants: parse_records never raises on point dicts of any shape. A point
 becomes a record exactly when its grade isn't -2 ("Unusable"), its value is a
 finite number, and its timestamp parses. ``request_url`` always yields a
-period that ends after ``now``, starts no later than a day before ``now``, and
-spans at most the 60-day cap plus padding.
+period that ends after ``now``, starts no later than a day before ``now``,
+covers the newest stored point (or reaches the 60-day cap), and spans at most
+the cap plus padding.
 """
 
 from __future__ import annotations
@@ -90,3 +91,9 @@ def test_request_window_bounds(now, lag):
     assert end > now.date()
     assert start <= (now - timedelta(days=1)).date()
     assert (end - start).days <= 60 + 3
+    # The window covers the newest stored point (in Ecology's PST dates), or
+    # reaches the 60-day cap when that point is older.
+    if latest is not None and latest >= now - timedelta(days=60):
+        assert start <= (latest - timedelta(hours=8)).date()
+    else:
+        assert start <= (now - timedelta(days=60)).date()

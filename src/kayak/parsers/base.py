@@ -4,9 +4,9 @@ Each parser processes text fetched from a government agency data source
 by implementing a pure ``parse_records(text) -> list[ObservationRecord]``
 method.  The base class's ``parse()`` wraps that with the legacy
 ``dump_to_db`` → ``_flush_buffer`` path, so subclasses only ever have
-to think about text → records.  Three of the six parsers (nwps,
-usace.cda, nwrfc.xml) override ``parse()`` to preserve a specific
-syntax-error log line; the rest inherit the base wrapper unchanged.
+to think about text → records.  Some parsers (nwps, usace.cda,
+nwrfc.xml, pacificorp, licor, wa.gov) override ``parse()``, mostly to log
+a specific syntax-error line first; the rest inherit the base wrapper.
 """
 
 import html
@@ -186,10 +186,10 @@ class BaseParser(ABC):
         tz_name = self.source_tz_map.get(station)
         if not tz_name and len(self.source_tz_map) == 1:
             # Single-source fetch: the parser may key records by a station id
-            # that differs from the source's name — e.g. wa.gov sources renamed
-            # to per-file stems (29C100_STG_FM) while the parser still reads the
-            # bare 29C100 from the file header. With exactly one source tz on the
-            # fetch there is no ambiguity, so apply it. Multi-station feeds (USBR)
+            # that differs from the source's name — e.g. wa.gov keys records by
+            # the Ecology series GUID while the source is named 29C100_STG_FM.
+            # With exactly one source tz on the fetch there is no ambiguity, so
+            # apply it. Multi-station feeds (USBR)
             # carry >1 entry → this fallback does not fire and per-station tz wins.
             tz_name = next(iter(self.source_tz_map.values()))
         if not tz_name:
@@ -240,8 +240,8 @@ class BaseParser(ABC):
         # the single source_id set at construction time. So on a SINGLE-source URL
         # (source_id set) an unrecognized station name still attributes to that one
         # source — this is intentional and load-bearing for feeds that decouple the
-        # body's station id from the source name (e.g. wa.gov 29C100 vs source
-        # 29C100_STG_FM). The unknown-station drop below therefore only fires on
+        # body's station id from the source name (e.g. wa.gov's series GUID vs
+        # source 29C100_STG_FM). The unknown-station drop below therefore only fires on
         # MULTI-source URLs (source_id is None), matching the owner's spec that
         # partial-save / reject applies "when a url populates multiple sources".
         # (`is not None`, not `or`, so a hypothetical source id 0 wouldn't fall

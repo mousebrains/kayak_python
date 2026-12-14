@@ -187,6 +187,23 @@ class TestRequestUrl:
         url = WaGovParser.request_url(_URL, latest=latest, now=self.NOW)
         assert _period(url) == ("2026-11-28", "2026-12-15")
 
+    def test_daily_refresh_hour_reaches_back_28_days(self):
+        """The 11 UTC run re-requests 28 days, picking up points Ecology posts
+        or edits late. Every other hour keeps the short window."""
+        refresh = datetime(2026, 12, 14, 11, 12, tzinfo=UTC)
+        url = WaGovParser.request_url(_URL, latest=refresh - timedelta(hours=2), now=refresh)
+        assert _period(url) == ("2026-11-15", "2026-12-15")  # now - 28 d - 1 d
+        url = WaGovParser.request_url(
+            _URL, latest=refresh - timedelta(hours=2), now=refresh + timedelta(hours=1)
+        )
+        assert _period(url) == ("2026-12-12", "2026-12-15")
+
+    def test_refresh_hour_still_honors_an_older_gap(self):
+        refresh = datetime(2026, 12, 14, 11, 12, tzinfo=UTC)
+        latest = refresh - timedelta(days=40)
+        url = WaGovParser.request_url(_URL, latest=latest, now=refresh)
+        assert _period(url) == ("2026-11-03", "2026-12-15")  # latest - 1 d
+
     def test_window_capped_at_max_lookback(self):
         latest = self.NOW - timedelta(days=400)
         url = WaGovParser.request_url(_URL, latest=latest, now=self.NOW)
