@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 from kayak.config import FETCH_BUDGET
 from kayak.db.engine import get_session
 from kayak.db.models import FetchState, FetchUrl, Source
-from kayak.db.sources import get_active_fetch_urls
+from kayak.db.sources import get_active_fetch_urls, oldest_latest_observation
 from kayak.parsers.base import BaseParser
 from kayak.parsers.registry import ensure_all_loaded, get_parser_class
 
@@ -221,6 +221,25 @@ def _build_fetch_work(fetch_url: FetchUrl, url: str, parser_name: str) -> _Fetch
     )
 
 
+def _request_url(
+    session: Session, fetch_url: FetchUrl, parser_cls: type[BaseParser], url: str
+) -> str:
+    """Let the parser turn the dataset URL into this run's request URL.
+
+    A parser that sets ``wants_latest_observation`` (a windowed endpoint) gets
+    the newest stored observation of the URL's most-behind source, so its
+    window reaches back over any gap. Every other parser gets ``latest=None``
+    and, by default, returns the URL unchanged. (Checked like the transport
+    attribute, so a duck-typed parser without the hook keeps its URL.)
+    """
+    if not hasattr(parser_cls, "request_url"):
+        return url
+    latest = None
+    if getattr(parser_cls, "wants_latest_observation", False):
+        latest = oldest_latest_observation(session, [s.id for s in fetch_url.sources])
+    return parser_cls.request_url(url, latest=latest, now=datetime.now(UTC))
+
+
 def _prepare_work_items(
     session: Session,
     args: argparse.Namespace,
@@ -261,6 +280,9 @@ def _prepare_work_items(
                 transport,
             )
             continue
+
+        if parser_cls is not None:
+            url = _request_url(session, fu, parser_cls, url)
 
         if args.show_name:
             print(f"Processing {url} parser={parser_name}")

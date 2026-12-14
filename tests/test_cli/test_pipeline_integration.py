@@ -57,10 +57,11 @@ class _ParserFixture:
     (e.g. NWPS reads the LID from ``/gauges/{LID}/``, nwrfc.textplot from
     ``?id=``). ``source_name`` must match what the parser will look up in
     ``source_map`` — for parsers that read the station name from the
-    payload body (nwrfc.xml, usbr, wa.gov), it's whatever appears there.
+    payload body (nwrfc.xml, usbr), it's whatever appears there. wa.gov
+    keys records by the series GUID, and its lone source takes them.
 
-    ``timezone`` is set to ``"UTC"`` for parsers that pass
-    ``assume_naive=True`` (USBR, wa.gov); the test emits naive UTC
+    ``timezone`` is set to ``"UTC"`` for parsers that emit naive
+    timestamps (USBR, wa.gov); the test emits naive UTC
     timestamps and the ``"UTC"`` source row makes the localization a
     no-op. Parsers that produce tz-aware datetimes leave this ``None``.
     """
@@ -180,17 +181,18 @@ _PARSER_FIXTURES: list[_ParserFixture] = [
     ),
     _ParserFixture(
         parser_id="wa.gov",
-        url="test://wa-gov/station/data.txt",
-        # wa.gov is fixed-width: "STATION--description", DATE TIME header,
-        # then dashed separator, then rows. Stage data type. Quality=100
-        # is in-range (0 < q < 200). Source.timezone="UTC" + naive UTC
-        # timestamps → stored as UTC.
+        url="test://wa-gov/ReadDataV2?StationCD=WAGOV1&ParamArray=guid-stage",
+        # wa.gov is Ecology's ReadDataV2 JSON: one series per ParamArray GUID,
+        # "Gage Height" in ft → gauge data type. The series GUID differs from
+        # the source name; the lone source on the URL takes it anyway.
+        # Source.timezone="UTC" + naive UTC timestamps → stored as UTC.
+        # (--input-dir replays by the dataset URL, so the per-run
+        # PeriodStart/PeriodEnd that request_url adds doesn't matter here.)
         sample_template=(
-            "WAGOV1--Test wa.gov Station\n"
-            "DATE TIME Stage  Quality\n"
-            "---  ---  -------  -------\n"
-            "{t1}  4.20  100\n"
-            "{t2}  4.30  100\n"
+            '[{"description": {"uniqueId": "guid-stage", '
+            '"parameterIdentifier": "Gage Height", "unit": "ft"}, '
+            '"results": [{"d": "{t1}", "v": 4.20, "g": -1, "a": 800}, '
+            '{"d": "{t2}", "v": 4.30, "g": -1, "a": 800}]}]'
         ),
         source_name="WAGOV1",
         reach_name="wa.gov Creek",
@@ -211,17 +213,17 @@ def _format_timestamps(fixture: _ParserFixture) -> tuple[str, str]:
       * nwrfc.textplot       — ``YYYY-MM-DD HH:MM`` at the header's fixed UTC-8
       * usace.cda            — ``2025-…T…:…:…``
       * usbr                 — ``MM/DD/YYYY HH:MM``
-      * wa.gov               — ``MM/DD/YYYY HH:MM``
+      * wa.gov               — ``2025-…T…:…:…`` (naive; the source tz localizes)
     """
     t1, t2 = _recent_timestamps()
     if fixture.parser_id == "nwps":
         f1, f2 = t1.strftime("%Y-%m-%dT%H:%M:%SZ"), t2.strftime("%Y-%m-%dT%H:%M:%SZ")
-    elif fixture.parser_id in ("nwrfc.xml", "usace.cda"):
+    elif fixture.parser_id in ("nwrfc.xml", "usace.cda", "wa.gov"):
         f1, f2 = t1.strftime("%Y-%m-%dT%H:%M:%S"), t2.strftime("%Y-%m-%dT%H:%M:%S")
     elif fixture.parser_id == "nwrfc.textplot":
         pst = timezone(timedelta(hours=-8))
         f1, f2 = (t.astimezone(pst).strftime("%Y-%m-%d %H:%M") for t in (t1, t2))
-    elif fixture.parser_id in ("usbr", "wa.gov"):
+    elif fixture.parser_id == "usbr":
         f1, f2 = t1.strftime("%m/%d/%Y %H:%M"), t2.strftime("%m/%d/%Y %H:%M")
     else:
         raise ValueError(f"unknown parser_id {fixture.parser_id!r}")

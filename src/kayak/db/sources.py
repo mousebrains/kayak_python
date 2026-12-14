@@ -30,6 +30,31 @@ def get_active_fetch_urls(session: Session) -> list[FetchUrl]:
     )
 
 
+def oldest_latest_observation(session: Session, source_ids: list[int]) -> datetime | None:
+    """Return the newest stored observation of the most-behind source, or None.
+
+    For each source, take its newest ``latest_observation.observed_at`` across
+    data types; return the oldest of those. A fetch that sizes its request
+    window from this value (``BaseParser.request_url``) therefore re-requests
+    enough history to fill the most-lagging source's gap. Returns ``None``
+    when ``source_ids`` is empty or any source has no observation yet. The
+    caller then requests its widest window.
+
+    The value comes back naive (SQLite drops the offset), and it is UTC.
+    """
+    if not source_ids:
+        return None
+    newest = session.execute(
+        select(LatestObservation.source_id, func.max(LatestObservation.observed_at))
+        .where(LatestObservation.source_id.in_(source_ids))
+        .group_by(LatestObservation.source_id)
+    ).all()
+    if len(newest) < len(set(source_ids)):
+        return None
+    per_source: list[datetime] = [row[1] for row in newest]
+    return min(per_source)
+
+
 class OrphanRow(NamedTuple):
     """A fetch-active source row with no gauge_source link.
 

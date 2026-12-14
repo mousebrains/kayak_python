@@ -326,7 +326,7 @@ class TestSingleSourceMultiStationWarning:
 
     def test_no_warn_for_single_decoupled_station(self, session, caplog):
         """The wa.gov case: one decoupled station name folds into the lone source
-        (source name 29C100_STG_FM, body emits 29C100) — no warning."""
+        (source name 29C100_STG_FM, records keyed by another id) — no warning."""
         src = _make_source(session, name="29C100_STG_FM")
         parser = _NamesParser(
             url="https://example.com/wa",

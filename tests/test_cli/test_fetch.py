@@ -1,7 +1,7 @@
 """Tests for kayak.cli.fetch helpers."""
 
 from types import SimpleNamespace
-from typing import cast
+from typing import ClassVar, cast
 from unittest import mock
 
 import pytest
@@ -358,6 +358,100 @@ def test_fetch_continues_after_unexpected_parser_error():
     assert rc == 0
     assert "https://example.com/bad" in parsed_urls, "bad URL never reached parser"
     assert "https://example.com/good" in parsed_urls, "good URL was skipped after bad URL raised"
+
+
+# ---------------------------------------------------------------------------
+# fetch() command — per-run request URL (BaseParser.request_url)
+# ---------------------------------------------------------------------------
+
+
+def _capture_fetch(fetch_urls, parser_cls, oldest=None):
+    """Run fetch() (fetch-only) and return (requested URLs, request_url calls)."""
+    from kayak.cli.fetch import fetch as fetch_cmd
+
+    captured: dict[str, list] = {"urls": [], "oldest_calls": []}
+
+    async def mock_async_fetch(urls, **_kw):
+        captured["urls"] = list(urls)
+        return {u: _result(u) for u in urls}
+
+    def fake_oldest(_session, source_ids):
+        captured["oldest_calls"].append(list(source_ids))
+        return oldest
+
+    sessions = iter([mock.MagicMock(), mock.MagicMock()])
+    with (
+        mock.patch("kayak.cli.fetch.ensure_all_loaded"),
+        mock.patch("kayak.cli.fetch.get_active_fetch_urls", return_value=fetch_urls),
+        mock.patch("kayak.cli.fetch.get_session", side_effect=lambda: next(sessions)),
+        mock.patch("kayak.utils.http_client.async_fetch_many", mock_async_fetch),
+        mock.patch("kayak.cli.fetch.get_parser_class", return_value=parser_cls),
+        mock.patch("kayak.cli.fetch.oldest_latest_observation", side_effect=fake_oldest),
+    ):
+        assert fetch_cmd(_args(fetch_only=True)) == 0
+    return captured
+
+
+class _WindowedParser(BaseParser):
+    """Records what request_url was handed; appends it to the URL."""
+
+    name = "windowed"
+    wants_latest_observation = True
+    seen: ClassVar[list] = []
+
+    @classmethod
+    def request_url(cls, url, *, latest, now):
+        cls.seen.append((latest, now))
+        stamp = "none" if latest is None else f"{latest:%Y-%m-%d}"
+        return f"{url}&latest={stamp}"
+
+    def parse_records(self, text):
+        return []
+
+
+def test_windowed_parser_requests_its_url_with_lagging_latest():
+    from datetime import UTC, datetime
+
+    _WindowedParser.seen = []
+    latest = datetime(2026, 11, 29, 20, 0)
+    fu = _fu(7, "https://example.com/d?x=1", sources=[_src("A", 3), _src("B", 4)])
+    captured = _capture_fetch([fu], _WindowedParser, oldest=latest)
+
+    assert captured["urls"] == ["https://example.com/d?x=1&latest=2026-11-29"]
+    assert captured["oldest_calls"] == [[3, 4]]
+    ((seen_latest, now),) = _WindowedParser.seen
+    assert seen_latest == latest
+    assert now.tzinfo is UTC
+
+
+def test_default_parser_url_unchanged_and_no_latest_lookup():
+    class _Plain(BaseParser):
+        name = "plain"
+
+        def parse_records(self, text):
+            return []
+
+    fu = _fu(8, "https://example.com/plain", sources=[_src("P", 5)])
+    captured = _capture_fetch([fu], _Plain)
+    assert captured["urls"] == ["https://example.com/plain"]
+    assert captured["oldest_calls"] == []
+
+
+def test_request_url_keeps_raw_url_for_saved_files():
+    """The windowed URL is only the request: raw_url (the --input-dir /
+    --output-dir path) stays the dataset URL."""
+    from kayak.cli.fetch import _prepare_work_items
+
+    _WindowedParser.seen = []
+    fu = _fu(9, "https://example.com/r?x=1", sources=[_src("R", 6)])
+    with (
+        mock.patch("kayak.cli.fetch.get_active_fetch_urls", return_value=[fu]),
+        mock.patch("kayak.cli.fetch.get_parser_class", return_value=_WindowedParser),
+        mock.patch("kayak.cli.fetch.oldest_latest_observation", return_value=None),
+    ):
+        (work,) = _prepare_work_items(mock.MagicMock(), _args())
+    assert work.url == "https://example.com/r?x=1&latest=none"
+    assert work.raw_url == "https://example.com/r?x=1"
 
 
 # ---------------------------------------------------------------------------
