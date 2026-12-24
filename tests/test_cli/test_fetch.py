@@ -323,6 +323,37 @@ def test_fetch_uses_async_fetch_many():
     assert captured["urls"] == ["https://example.com/data"]
 
 
+def test_unfollowed_redirect_is_an_error_not_data(caplog):
+    """http_client doesn't follow redirects, so a 3xx body must never reach a
+    parser as if it were the feed."""
+    from kayak.cli.fetch import _fetch_content
+
+    url = "https://example.com/moved"
+
+    async def mock_async_fetch(urls, **kw):
+        return {u: mock.MagicMock(ok=True, status_code=302, text="moved") for u in urls}
+
+    work = mock.MagicMock(url=url, raw_url=url)
+    with mock.patch("kayak.utils.http_client.async_fetch_many", mock_async_fetch):
+        content = _fetch_content([work], _args())
+
+    assert content == {url: None}
+    assert f"HTTP 302 for {url}" in caplog.text
+
+
+def test_get_content_rejects_unfollowed_redirect(tmp_path, caplog):
+    """Single-URL mode: a 3xx body is neither parsed nor saved to output_dir."""
+    url = "https://example.com/moved"
+    response = mock.MagicMock(ok=True, status_code=302, text="moved")
+
+    with mock.patch("kayak.utils.http_client.fetch", return_value=response):
+        content = _get_content(url, url, None, str(tmp_path))
+
+    assert content is None
+    response.write_file.assert_not_called()
+    assert f"HTTP 302 for {url}" in caplog.text
+
+
 def test_fetch_continues_after_unexpected_parser_error():
     """A parser raising an unexpected exception (not Value/Key/LookupError)
     must NOT skip remaining URLs in the batch — the loop logs the traceback

@@ -184,7 +184,7 @@ def _fetch_page(url: str) -> bytes:
     result = http_fetch(url)
     if not result.ok:
         raise RuntimeError(f"transport error: {result.error}")
-    if result.status_code >= 400:
+    if result.status_code >= 300:  # redirects aren't followed, so a 3xx has no data
         raise RuntimeError(f"HTTP {result.status_code}")
     return result.content
 

@@ -6,6 +6,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import aiohttp
 import pytest
 import requests
+from aiohttp import web
+from aiohttp.test_utils import TestServer
 
 from kayak.utils.http_client import FetchResult, _validate_url, async_fetch_many, fetch
 
@@ -387,7 +389,7 @@ class _FakeSession:
         self._responses = responses or {}
         self._call_count = 0
 
-    def get(self, url, timeout=None, ssl=None):
+    def get(self, url, timeout=None, ssl=None, allow_redirects=True):
         if url in self._responses:
             resp = self._responses[url]
             if isinstance(resp, list):
@@ -486,6 +488,33 @@ class TestAsyncFetchMany:
         assert len(results) == 3
         # Two distinct hosts → two semaphores created
         assert len(semaphores_created) == 2
+
+    def test_redirect_is_not_followed(self):
+        """A 3xx comes back as-is and its target is never requested.
+
+        Uses a real aiohttp server and client: aiohttp follows redirects by
+        default, which a fake session can't show."""
+        hits: list[str] = []
+
+        async def handler(request: web.Request) -> web.Response:
+            hits.append(request.path)
+            if request.path == "/feed":
+                return web.Response(status=302, headers={"Location": "/internal"})
+            return web.Response(text="secret")
+
+        async def run() -> FetchResult:
+            app = web.Application()
+            app.router.add_get("/{tail:.*}", handler)
+            async with TestServer(app) as server:
+                url = str(server.make_url("/feed"))
+                # The validator would (rightly) reject the loopback test server.
+                with patch("kayak.utils.http_client._validate_url"):
+                    return (await async_fetch_many([url], timeout=10))[url]
+
+        result = asyncio.run(run())
+
+        assert result.status_code == 302
+        assert hits == ["/feed"]
 
     def test_host_concurrency_override(self):
         """Hosts in the loaded overrides get their override limit; other
@@ -588,7 +617,7 @@ class TestAsyncFetchMany:
         call_count = 0
 
         class RetrySession:
-            def get(self, url, timeout=None, ssl=None):
+            def get(self, url, timeout=None, ssl=None, allow_redirects=True):
                 nonlocal call_count
                 call_count += 1
                 if call_count < 3:
