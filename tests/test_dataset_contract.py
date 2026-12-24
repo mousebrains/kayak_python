@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -108,7 +109,7 @@ class TestValidateDatasetMeta:
     def test_mixed_type_unknown_keys_do_not_crash(self) -> None:
         # YAML allows non-string keys (`5: y`); a str+int mix must not make the
         # unknown-key sort raise TypeError — it must stay a focused manifest error.
-        m = _valid_meta() | {"bogus": "x", 5: "y"}
+        m: dict[Any, Any] = _valid_meta() | {"bogus": "x", 5: "y"}
         errs = contract.validate_dataset_meta(m)
         assert any("unknown key(s)" in e for e in errs)
 
