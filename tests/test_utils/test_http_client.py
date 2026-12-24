@@ -518,6 +518,24 @@ class TestAsyncFetchMany:
         assert len(results) == 2
         assert sorted(sem_limits) == [2, 8]
 
+    def test_packaged_override_caps_real_nwrfc_url(self):
+        """The shipped YAML key must match the hostname the feeds really use.
+
+        The key was once ``nwrfc.noaa.gov`` while every feed URL used
+        ``www.nwrfc.noaa.gov``, so the cap silently never applied."""
+        url = "https://www.nwrfc.noaa.gov/station/flowplot/textPlot.cgi?id=EUGO3&pe=HG"
+
+        with (
+            patch("kayak.utils.http_client.aiohttp.TCPConnector"),
+            patch("kayak.utils.http_client.aiohttp.ClientSession", return_value=_FakeSession()),
+            patch(
+                "kayak.utils.http_client.asyncio.Semaphore", side_effect=asyncio.Semaphore
+            ) as semaphore,
+        ):
+            asyncio.run(async_fetch_many([url], concurrency_per_host=8, timeout=10))
+
+        semaphore.assert_called_once_with(2)
+
     def test_budget_cancels_slow_urls(self):
         """A slow URL is cancelled when the batch budget runs out, but the
         fast URL still returns a real result and the batch as a whole exits
