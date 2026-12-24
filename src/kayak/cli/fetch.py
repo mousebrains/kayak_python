@@ -334,7 +334,8 @@ def _fetch_content(
         if not result.ok:
             logger.error("Fetch error for %s: %s", w.url, result.error)
             content_map[w.url] = None
-        elif result.status_code >= 400:
+        elif result.status_code >= 300:
+            # Redirects aren't followed (SSRF guard), so a 3xx has no data either.
             logger.error("HTTP %d for %s", result.status_code, w.url)
             content_map[w.url] = None
         else:

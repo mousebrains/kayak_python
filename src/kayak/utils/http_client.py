@@ -294,8 +294,9 @@ async def _async_fetch_one(  # noqa: C901  # body cap adds one branch; restructu
 ) -> FetchResult:
     """Fetch a single URL with retry logic under a per-host semaphore.
 
-    aiohttp defaults to `allow_redirects=False` on `session.get`, so a 3xx
-    is surfaced without validator bypass.
+    aiohttp follows redirects by default, so the request passes
+    `allow_redirects=False`: a 3xx is returned as-is and a redirect to an
+    internal address can't bypass `_validate_url`.
 
     If ``deadline`` is set (a ``time.monotonic()`` timestamp), each request
     is capped at the remaining budget and retries are skipped once the
@@ -328,6 +329,7 @@ async def _async_fetch_one(  # noqa: C901  # body cap adds one branch; restructu
                     url,
                     timeout=aiohttp.ClientTimeout(total=req_timeout),
                     ssl=ssl_arg,
+                    allow_redirects=False,
                 ) as resp,
             ):
                 try:
