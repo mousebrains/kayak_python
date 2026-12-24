@@ -9,5 +9,6 @@
 overrides:
   # NWRFC returns HTTP 429 to bursts. Measured 2026-12-24 with the 10
   # active URLs: a cap of 8 drew four 429s (1 run), a cap of 2 drew none
-  # (2 runs). If 429s come back at 2, try 1.
+  # (8 runs). A cap of 1 was slower and no safer: 429s in 1 of 7 runs, so
+  # expect a stray one at any cap; the retry covers it.
   www.nwrfc.noaa.gov: 2
