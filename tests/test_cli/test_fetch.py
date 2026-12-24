@@ -341,6 +341,19 @@ def test_unfollowed_redirect_is_an_error_not_data(caplog):
     assert f"HTTP 302 for {url}" in caplog.text
 
 
+def test_get_content_rejects_unfollowed_redirect(tmp_path, caplog):
+    """Single-URL mode: a 3xx body is neither parsed nor saved to output_dir."""
+    url = "https://example.com/moved"
+    response = mock.MagicMock(ok=True, status_code=302, text="moved")
+
+    with mock.patch("kayak.utils.http_client.fetch", return_value=response):
+        content = _get_content(url, url, None, str(tmp_path))
+
+    assert content is None
+    response.write_file.assert_not_called()
+    assert f"HTTP 302 for {url}" in caplog.text
+
+
 def test_fetch_continues_after_unexpected_parser_error():
     """A parser raising an unexpected exception (not Value/Key/LookupError)
     must NOT skip remaining URLs in the batch — the loop logs the traceback

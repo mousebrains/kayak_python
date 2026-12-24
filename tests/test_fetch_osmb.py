@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+
+import pytest
 
 from kayak.cli import fetch_osmb
 from kayak.dataset.map import MapConfig, MapLayer
@@ -147,3 +150,12 @@ def test_fetch_all_pages_filters_with_configured_bbox(monkeypatch) -> None:
     assert count == 1
     merged = json.loads(body)
     assert [f["properties"]["name"] for f in merged["features"]] == ["inside"]
+
+
+def test_fetch_page_rejects_unfollowed_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    """http_fetch doesn't follow redirects, so a 3xx is a failed page."""
+    response = SimpleNamespace(ok=True, status_code=302, content=b"moved")
+    monkeypatch.setattr("kayak.cli.fetch_osmb.http_fetch", lambda url: response)
+
+    with pytest.raises(RuntimeError, match="HTTP 302"):
+        fetch_osmb._fetch_page("https://example.com/moved")

@@ -504,7 +504,7 @@ def _get_content(
         logger.error("Fetch error: %s", result.error)
         return None
 
-    if result.status_code >= 400:
+    if result.status_code >= 300:  # redirects aren't followed, so a 3xx has no data
         logger.error("HTTP %d for %s", result.status_code, url)
         return None
 
