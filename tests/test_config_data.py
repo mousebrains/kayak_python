@@ -57,10 +57,10 @@ class TestLoadHttpConcurrencyOverrides:
 
     def test_contains_known_host(self):
         result = load_http_concurrency_overrides()
-        # nwrfc.noaa.gov is the live override; if someone removes it from
+        # www.nwrfc.noaa.gov is the live override; if someone removes it from
         # the YAML, this test fails loudly so the change is intentional.
-        assert "nwrfc.noaa.gov" in result
-        assert result["nwrfc.noaa.gov"] == 2
+        assert "www.nwrfc.noaa.gov" in result
+        assert result["www.nwrfc.noaa.gov"] == 2
 
     def test_cached_returns_same_object(self):
         a = load_http_concurrency_overrides()
