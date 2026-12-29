@@ -2,7 +2,9 @@
 
 Endpoint: https://api.water.noaa.gov/nwps/v1/gauges/{LID}/stageflow/observed
 
-Returns JSON with stage (ft) and flow (kcfs) observations.
+Returns JSON with stage (ft) and flow (kcfs) observations. Most gauges put stage
+in ``primary`` and flow in ``secondary``. Flow-only gauges, such as EFBI1 and
+EFJI1, swap them, so the units decide which is which.
 Only observed data is stored — forecasts are not used.
 """
 
@@ -20,6 +22,9 @@ logger = logging.getLogger(__name__)
 
 # Sentinel values used by NWPS API for unavailable data
 _MISSING_VALUES = {-999, -9999}
+
+_STAGE_UNITS = ("ft",)
+_FLOW_UNITS = ("kcfs", "cfs")
 
 
 @register("nwps")
@@ -62,12 +67,13 @@ class NWPSParser(BaseParser):
         # Extract station LID from URL path: .../gauges/{LID}/stageflow/...
         station = self._extract_station(self.url)
 
-        primary_units = (data.get("primaryUnits") or "").lower()
-        secondary_units = (data.get("secondaryUnits") or "").lower()
-
-        has_stage = primary_units == "ft"
-        has_flow = secondary_units in ("kcfs", "cfs")
-        flow_is_kcfs = secondary_units == "kcfs"
+        units = {
+            "primary": (data.get("primaryUnits") or "").lower(),
+            "secondary": (data.get("secondaryUnits") or "").lower(),
+        }
+        stage_field = next((f for f, u in units.items() if u in _STAGE_UNITS), None)
+        flow_field = next((f for f, u in units.items() if u in _FLOW_UNITS), None)
+        flow_is_kcfs = flow_field is not None and units[flow_field] == "kcfs"
 
         records: list[ObservationRecord] = []
         for entry in data.get("data") or []:
@@ -80,7 +86,7 @@ class NWPSParser(BaseParser):
             if when is None or when > now:
                 continue
 
-            stage, flow = self._extract_stage_and_flow(entry, has_stage, has_flow, flow_is_kcfs)
+            stage, flow = self._extract_stage_and_flow(entry, stage_field, flow_field, flow_is_kcfs)
             if stage is not None:
                 records.append(ObservationRecord(station, DataType.gauge, when, stage))
             if flow is not None:
@@ -106,28 +112,30 @@ class NWPSParser(BaseParser):
     @staticmethod
     def _extract_stage_and_flow(
         entry: dict,
-        has_stage: bool,
-        has_flow: bool,
+        stage_field: str | None,
+        flow_field: str | None,
         flow_is_kcfs: bool,
     ) -> tuple[float | None, float | None]:
         """Extract (stage_ft, flow_cfs) from one NWPS entry.
 
+        ``stage_field`` / ``flow_field`` name the entry key ("primary" or
+        "secondary") that holds each one, or None when the gauge has neither.
         Returns None for either component when the unit dispatch says it's
         not present, the value is missing, or the value fails a unit
         sanity check (negative flow). Conversion from kcfs to cfs happens
         here so the caller only sees cfs.
         """
         stage: float | None = None
-        if has_stage:
-            primary = entry.get("primary")
-            if primary is not None and primary not in _MISSING_VALUES:
-                stage = float(primary)
+        if stage_field is not None:
+            value = entry.get(stage_field)
+            if value is not None and value not in _MISSING_VALUES:
+                stage = float(value)
 
         flow: float | None = None
-        if has_flow:
-            secondary = entry.get("secondary")
-            if secondary is not None and secondary not in _MISSING_VALUES:
-                cfs = kcfs_to_cfs(float(secondary)) if flow_is_kcfs else float(secondary)
+        if flow_field is not None:
+            value = entry.get(flow_field)
+            if value is not None and value not in _MISSING_VALUES:
+                cfs = kcfs_to_cfs(float(value)) if flow_is_kcfs else float(value)
                 if cfs >= 0:
                     flow = cfs
 

@@ -85,6 +85,31 @@ def test_parse_records_kcfs_converts_to_cfs():
     assert [r.value for r in records] == [4.0, 1500.0]
 
 
+def test_parse_records_flow_primary_stage_secondary():
+    """Flow-only gauges (EFBI1, EFJI1) report flow first; the units decide."""
+    payload = json.dumps(
+        {
+            "primaryName": "River Discharge",
+            "primaryUnits": "kcfs",
+            "secondaryName": "Stage",
+            "secondaryUnits": "ft",
+            "data": [
+                {"validTime": "2026-06-15T11:00:00Z", "primary": 0.0, "secondary": -999},
+                {"validTime": "2026-06-15T12:00:00Z", "primary": 0.25, "secondary": -999},
+                {"validTime": "2026-06-15T13:00:00Z", "primary": -999, "secondary": 3.5},
+            ],
+        }
+    )
+    records = _new_parser().parse_records(payload, now=_PINNED_NOW)
+    assert records == [
+        ObservationRecord("TESTLID", DataType.flow, datetime(2026, 6, 15, 11, 0, tzinfo=UTC), 0.0),
+        ObservationRecord(
+            "TESTLID", DataType.flow, datetime(2026, 6, 15, 12, 0, tzinfo=UTC), 250.0
+        ),
+        ObservationRecord("TESTLID", DataType.gauge, datetime(2026, 6, 15, 13, 0, tzinfo=UTC), 3.5),
+    ]
+
+
 def test_parse_records_filters_sentinels():
     """``-999`` / ``-9999`` in primary or secondary yields no record for that field."""
     payload = json.dumps(
