@@ -343,6 +343,7 @@
     return html;
   }
   const bounds = [];
+  const labelled = []; // markers in label-placement order; see placeLabels()
   // Gauge marker = the site brand color, read from the (already brand-resolved,
   // dark-mode-aware) CSS custom property so the map matches the theme — single
   // source, no hardcoded brand hex (S3d, deferred from S3a-3). Put-in/Take-out
@@ -376,6 +377,9 @@
       className: 'map-label',
       interactive: true,
     });
+    // Gauge goes last so its label is the one that gives way.
+    if (k === 'Gauge') labelled.push(dot);
+    else labelled.unshift(dot);
     bounds.push(ll);
     (function (lat, lon, label) {
       const onClick = function () {
@@ -567,4 +571,88 @@
       .setContent(wrap)
       .openOn(map);
   });
+
+  // Keep the marker labels off each other. All labels start on the right (the
+  // bindTooltip call above); when markers sit close together, each one in turn
+  // takes the first side that is clear of the other dots and of the labels
+  // already placed, or the side with the least overlap if none is clear.
+  //
+  // The pixel spacing between markers changes with zoom but not with panning,
+  // so zoomend is the only event needed. Every run starts from scratch, so a
+  // given zoom level always gets the same layout.
+  //
+  // Leaflet has no setter for a tooltip's direction. It rereads both options
+  // each time it positions the tooltip (true in 1.9.4 and 2.0.0-beta.6), so
+  // changing them and calling update() is enough. It mirrors the offset only
+  // for direction 'auto', hence an explicit offset per side.
+  //
+  // Keep this last: if it ever throws, the labels stay on the right and the
+  // rest of the map still works.
+  const LABEL_OFFSET = 6;
+  const LABEL_GAP = LABEL_OFFSET + 6; // plus Leaflet's 6px tooltip margin
+  const DOT_RADIUS = 7; // circleMarker radius + stroke
+  const LABEL_SIDES = [
+    { direction: 'right', x: 1, y: 0 },
+    { direction: 'left', x: -1, y: 0 },
+    { direction: 'bottom', x: 0, y: 1 },
+    { direction: 'top', x: 0, y: -1 },
+  ];
+  function boxAround(x, y, halfW, halfH) {
+    return {
+      left: x - halfW,
+      right: x + halfW,
+      top: y - halfH,
+      bottom: y + halfH,
+    };
+  }
+  function overlapArea(a, b) {
+    const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+    const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+  function placeLabels() {
+    const centers = labelled.map(function (dot) {
+      return map.latLngToLayerPoint(dot.getLatLng());
+    });
+    const dots = centers.map(function (c) {
+      return boxAround(c.x, c.y, DOT_RADIUS, DOT_RADIUS);
+    });
+    const placed = [];
+    labelled.forEach(function (dot, i) {
+      const tooltip = dot.getTooltip();
+      const halfW = tooltip.getElement().offsetWidth / 2;
+      const halfH = tooltip.getElement().offsetHeight / 2;
+      const obstacles = placed.concat(
+        dots.filter(function (_, j) {
+          return j !== i;
+        }),
+      );
+      let best = null;
+      LABEL_SIDES.forEach(function (side) {
+        const box = boxAround(
+          centers[i].x + side.x * (LABEL_GAP + halfW),
+          centers[i].y + side.y * (LABEL_GAP + halfH),
+          halfW,
+          halfH,
+        );
+        const overlap = obstacles.reduce(function (sum, o) {
+          return sum + overlapArea(box, o);
+        }, 0);
+        if (!best || overlap < best.overlap) best = { side, box, overlap };
+      });
+      placed.push(best.box);
+      if (tooltip.options.direction !== best.side.direction) {
+        tooltip.options.direction = best.side.direction;
+        tooltip.options.offset = [
+          best.side.x * LABEL_OFFSET,
+          best.side.y * LABEL_OFFSET,
+        ];
+        tooltip.update();
+      }
+    });
+  }
+  if (labelled.length > 1) {
+    map.on('zoomend', placeLabels);
+    placeLabels();
+  }
 })();

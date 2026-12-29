@@ -1,4 +1,4 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 
 /**
@@ -92,4 +92,123 @@ test('right-click on the reach map opens a lat/lon popup with a Copy button', as
   // \d+\.\d+ matches a decimal-degree coordinate regardless of value.
   await expect(popup).toContainText(/-?\d+\.\d+/);
   await expect(popup.getByRole('button', { name: 'Copy' })).toBeVisible();
+});
+
+/**
+ * Marker label placement (`placeLabels()` in feature-map.js).
+ *
+ * Labels default to the right of their dot. When markers are close together
+ * (a gauge at the put-in, say) they must move to separate sides, at the
+ * default zoom and after zooming either way.
+ */
+type LatLon = [number, number];
+
+/** Seed a visible reach with a gauge and both endpoints; return its id. */
+function seedReachWithGauge(name: string, gauge: LatLon, putIn: LatLon, takeOut: LatLon): number {
+  const out = sqliteExec(`
+    INSERT INTO gauge (name, latitude, longitude)
+      VALUES ('${name}', ${gauge[0]}, ${gauge[1]});
+    INSERT INTO reach (name, sort_name, display_name, river, gauge_id,
+                       latitude_start, longitude_start,
+                       latitude_end, longitude_end, no_show)
+      VALUES ('${name}', '${name.toLowerCase()}', '${name}', 'Test River',
+              last_insert_rowid(), ${putIn[0]}, ${putIn[1]},
+              ${takeOut[0]}, ${takeOut[1]}, 0);
+    SELECT last_insert_rowid();
+  `);
+  return parseInt(out.trim(), 10);
+}
+
+/** Side of its dot each label is on, plus every overlap, as rendered. */
+async function labelLayout(page: Page) {
+  return page.locator('.leaflet-container').evaluate((el) => {
+    // biome-ignore lint/suspicious/noExplicitAny: Leaflet is untyped here
+    const map = (el as any)._kayakMap;
+    const origin = el.getBoundingClientRect();
+    const sides: Record<string, string> = {};
+    const boxes: { name: string; l: number; r: number; t: number; b: number }[] = [];
+    // biome-ignore lint/suspicious/noExplicitAny: Leaflet is untyped here
+    map.eachLayer((layer: any) => {
+      const tip = layer.getTooltip?.();
+      if (!tip) return;
+      const name = tip.getContent();
+      const c = map.latLngToContainerPoint(layer.getLatLng());
+      const x = c.x + origin.left + el.clientLeft;
+      const y = c.y + origin.top + el.clientTop;
+      const box = tip.getElement().getBoundingClientRect();
+      if (box.left > x) sides[name] = 'right';
+      else if (box.right < x) sides[name] = 'left';
+      else sides[name] = box.top > y ? 'bottom' : 'top';
+      boxes.push({ name, l: box.left, r: box.right, t: box.top, b: box.bottom });
+      boxes.push({ name: `${name} dot`, l: x - 6, r: x + 6, t: y - 6, b: y + 6 });
+    });
+    const overlaps: string[] = [];
+    boxes.forEach((a, i) => {
+      for (const b of boxes.slice(i + 1)) {
+        if (a.name.endsWith(' dot') && b.name.endsWith(' dot')) continue;
+        // 1px of slack: Leaflet rounds label positions to whole pixels.
+        if (a.l + 1 < b.r && b.l + 1 < a.r && a.t + 1 < b.b && b.t + 1 < a.b) {
+          overlaps.push(`${a.name} / ${b.name}`);
+        }
+      }
+    });
+    return { sides, overlaps, zoom: map.getZoom() };
+  });
+}
+
+/** Click a zoom button and wait for the animated zoom to finish. */
+async function zoom(page: Page, direction: 'in' | 'out') {
+  await page.locator('.leaflet-container').evaluate((el) => {
+    // biome-ignore lint/suspicious/noExplicitAny: Leaflet is untyped here
+    (el as any)._kayakMap.once('zoomend', () => el.setAttribute('data-zoomed', '1'));
+  });
+  await page.locator(`.leaflet-control-zoom-${direction}`).click();
+  await expect(page.locator('.leaflet-container[data-zoomed]')).toBeVisible();
+  await page.locator('.leaflet-container').evaluate((el) => el.removeAttribute('data-zoomed'));
+}
+
+test('map labels stay clear of each other when the gauge is at the put-in', async ({ page }) => {
+  // Sheep Creek's real coordinates: gauge and put-in about 12 m apart.
+  const id = seedReachWithGauge(
+    `Labels near ${Date.now()}`,
+    [42.24139, -115.75861],
+    [42.24145, -115.75874],
+    [42.49821, -115.59701],
+  );
+  await page.goto(`/description.php?id=${id}`);
+  await page.waitForSelector('.map-label');
+
+  const start = await labelLayout(page);
+  expect(start.overlaps).toEqual([]);
+  // The gauge label is the one that gives way.
+  expect(start.sides).toEqual({ Gauge: 'left', 'Put-in': 'right', 'Take-out': 'right' });
+
+  await zoom(page, 'in');
+  expect((await labelLayout(page)).overlaps).toEqual([]);
+  await zoom(page, 'out');
+  expect(await labelLayout(page)).toEqual(start);
+});
+
+test('map labels are re-placed as zooming brings markers together', async ({ page }) => {
+  // All three points are well apart at the default zoom and crowd each other
+  // further out, so this fails unless placement reruns on zoom.
+  const id = seedReachWithGauge(
+    `Labels far ${Date.now()}`,
+    [44.03, -121.3],
+    [44.06, -121.35],
+    [44.0, -121.25],
+  );
+  await page.goto(`/description.php?id=${id}`);
+  await page.waitForSelector('.map-label');
+
+  const start = await labelLayout(page);
+  expect(start.overlaps).toEqual([]);
+  expect(start.sides).toEqual({ Gauge: 'right', 'Put-in': 'right', 'Take-out': 'right' });
+
+  for (let i = 0; i < 4; i++) {
+    await zoom(page, 'out');
+    const now = await labelLayout(page);
+    expect(now.overlaps, `at zoom ${now.zoom}`).toEqual([]);
+  }
+  expect((await labelLayout(page)).sides).not.toEqual(start.sides);
 });
