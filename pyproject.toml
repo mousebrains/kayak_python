@@ -50,13 +50,13 @@ requires-python = ">=3.13"
 dependencies = [
     "SQLAlchemy>=2.0",
     "requests>=2.33",    # CVE-2026-25645 fixed in 2.33.0
-    "lxml>=6.2.0",
-    "python-dotenv>=1.2.4",
+    "lxml>=6.2.1",
+    "python-dotenv>=1.2.5",
     "PyYAML>=6.0",
     "aiohttp>=3.14.3",   # 3.14.1 fixes CVE-2026-34993/47265/50269 (3.14.0) + CVE-2026-54273..54280 (3.14.1)
     "pydantic[email]>=2.14.4,<3",       # T3.3 typed config — 2.7 is first 3.13-supporting release; [email] pulls email-validator for EmailStr
-    "pydantic-settings>=2.16.3,<3",   # T3.3 typed config — env-driven BaseSettings; 2.14.2 fixes GHSA-4xgf-cpjx-pc3j
-    "markdown>=3.11.4",                  # Renders DATASET_DIR/regression/*.md → /static/regression/*.html at build time; pure-Python, no transitive deps
+    "pydantic-settings>=2.16.4,<3",   # T3.3 typed config — env-driven BaseSettings; 2.14.2 fixes GHSA-4xgf-cpjx-pc3j
+    "markdown>=3.11.5",                  # Renders DATASET_DIR/regression/*.md → /static/regression/*.html at build time; pure-Python, no transitive deps
     "nh3>=0.3.8",                       # HTML sanitizer (Rust/ammonia) — allowlists the rendered regression HTML (S2); ships cp313 wheels
     "defusedxml>=0.7",               # XXE-safe XML/SVG parsing — validates regression SVG against a strict allowlist before serving (S2)
     "maxminddb>=3.3.0",                 # GeoIP country lookup for the status page; reads DB-IP Lite mmdb lazily downloaded to var/geoip/
@@ -73,13 +73,13 @@ dev = [
     "types-PyYAML>=6.0",
     "types-requests>=2.33.0.20261030",
     "lxml-stubs>=0.5",
-    "hypothesis>=6.170.23",  # Property-based testing for parsers (T2.2)
-    "numpy>=2.5.5",         # scripts/regression/gauge_pair_linear.py + its test; was only transitive via [geo]
+    "hypothesis>=6.179.0",  # Property-based testing for parsers (T2.2)
+    "numpy>=2.6.0",         # scripts/regression/gauge_pair_linear.py + its test; was only transitive via [geo]
     "httpx>=0.29.0",        # scripts/refresh_reach_elevations.py (async EPQS elevation fetch) — was an undeclared import
 ]
 geo = [
     "shapely>=2.2.0",
-    "geopandas>=1.2.0",
+    "geopandas>=1.2.1",
     "pyogrio>=0.13.0",
     "rasterio>=1.5.2",
 ]
